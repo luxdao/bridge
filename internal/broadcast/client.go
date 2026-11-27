@@ -37,6 +37,7 @@ package broadcast
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,6 +46,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"golang.org/x/crypto/sha3"
 
 	"github.com/luxfi/bridge/internal/mchain"
 )
@@ -65,18 +68,23 @@ var rpcURLs = map[string]string{
 	"BASE_MAINNET":     "https://mainnet.base.org",
 	"BASE_SEPOLIA":     "https://sepolia.base.org",
 	"LUX_MAINNET":      "https://api.lux.network/v1/chain/C/rpc",
-	"LUX_TESTNET":      "https://api.lux-test.network/v1/chain/C/rpc",
+	"LUX_TESTNET":      "https://api-testnet.lux.network/v1/chain/C/rpc",
 	"ZOO_MAINNET":      "https://api.zoo.network/v1/chain/C/rpc",
-	"HANZO_MAINNET":    "https://api.hanzo.network/v1/chain/C/rpc",
+	"ZOO_TESTNET":      "https://api.zoo-test.network/v1/chain/zoo",
+	"HANZO_MAINNET":    "https://rpc.hanzo.network/v1/chain/hanzo",
+	"HANZO_TESTNET":    "https://rpc.hanzo-test.network/v1/chain/hanzo",
 	"PARS_MAINNET":     "https://api.pars.network/v1/chain/C/rpc",
 	"OSAGE_MAINNET":    "https://api.osage.network/v1/chain/C/rpc",
-	"ZOO_TESTNET":      "https://api.zoo-test.network/v1/chain/C/rpc",
 	"BSC_MAINNET":      "https://bsc-dataseed.binance.org",
 	"BSC_TESTNET":      "https://data-seed-prebsc-1-s1.binance.org:8545",
 	"POLYGON_MAINNET":  "https://polygon-rpc.com",
+	"POLYGON_AMOY":     "https://rpc-amoy.polygon.technology",
 	"ARBITRUM_MAINNET": "https://arb1.arbitrum.io/rpc",
+	"ARBITRUM_SEPOLIA": "https://sepolia-rollup.arbitrum.io/rpc",
 	"OPTIMISM_MAINNET": "https://mainnet.optimism.io",
+	"OPTIMISM_SEPOLIA": "https://sepolia.optimism.io",
 	"AVAX_MAINNET":     "https://api.avax.network/ext/bc/C/rpc",
+	"AVALANCHE_FUJI":   "https://api.avax-test.network/ext/bc/C/rpc",
 	"HOLESKY_TESTNET":  "https://ethereum-holesky-rpc.publicnode.com",
 	"ZORA_MAINNET":     "https://rpc.zora.energy",
 	"BLAST_MAINNET":    "https://rpc.blast.io",
@@ -272,6 +280,26 @@ func (c *Client) Broadcast(ctx context.Context, network, rawTxHex string) (*Broa
 // EVM — eth_sendRawTransaction
 // =============================================================================
 
+type bcastForceNewConnKey struct{}
+
+func rawTxKeccakHex(rawTxHex string) (string, bool) {
+	trimmed := strings.TrimPrefix(strings.TrimPrefix(rawTxHex, "0x"), "0X")
+	rawBytes, err := hex.DecodeString(trimmed)
+	if err != nil || len(rawBytes) == 0 {
+		return "", false
+	}
+	h := sha3.NewLegacyKeccak256()
+	_, _ = h.Write(rawBytes)
+	return "0x" + hex.EncodeToString(h.Sum(nil)), true
+}
+
+func isLaggingSeatBroadcastErr(msg string) bool {
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "insufficient funds") ||
+		strings.Contains(lower, "nonce too low") ||
+		strings.Contains(lower, "already known")
+}
+
 func (c *Client) broadcastEVM(ctx context.Context, url, rawTxHex string) (*BroadcastResult, error) {
 	// Normalize to 0x-prefixed.
 	if !strings.HasPrefix(rawTxHex, "0x") && !strings.HasPrefix(rawTxHex, "0X") {
@@ -287,27 +315,55 @@ func (c *Client) broadcastEVM(ctx context.Context, url, rawTxHex string) (*Broad
 		} `json:"error,omitempty"`
 	}
 
-	var resp ethSendResp
-	if err := c.jsonRPC(ctx, url, "eth_sendRawTransaction",
-		[]any{rawTxHex}, &resp); err != nil {
-		return nil, err
-	}
-	if resp.Error != nil {
-		return nil, &RPCError{
-			Method:  "eth_sendRawTransaction",
-			Code:    resp.Error.Code,
-			Message: resp.Error.Message,
-			Data:    resp.Error.Data,
+	const maxRetries = 4
+	const retryDelay = 150 * time.Millisecond
+
+	var lastRPCErr *RPCError
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(retryDelay):
+			}
 		}
-	}
-	if resp.Result == "" {
-		return nil, &RPCError{
-			Method:  "eth_sendRawTransaction",
-			Code:    -32603,
-			Message: "empty tx hash",
+		attemptCtx := ctx
+		if attempt > 0 {
+			attemptCtx = context.WithValue(ctx, bcastForceNewConnKey{}, true)
 		}
+
+		var resp ethSendResp
+		if err := c.jsonRPC(attemptCtx, url, "eth_sendRawTransaction",
+			[]any{rawTxHex}, &resp); err != nil {
+			return nil, err
+		}
+		if resp.Error != nil {
+			if strings.Contains(strings.ToLower(resp.Error.Message), "already known") {
+				if txHash, ok := rawTxKeccakHex(rawTxHex); ok {
+					return &BroadcastResult{TxHash: txHash}, nil
+				}
+			}
+			lastRPCErr = &RPCError{
+				Method:  "eth_sendRawTransaction",
+				Code:    resp.Error.Code,
+				Message: resp.Error.Message,
+				Data:    resp.Error.Data,
+			}
+			if attempt < maxRetries && isLaggingSeatBroadcastErr(resp.Error.Message) {
+				continue
+			}
+			return nil, lastRPCErr
+		}
+		if resp.Result == "" {
+			return nil, &RPCError{
+				Method:  "eth_sendRawTransaction",
+				Code:    -32603,
+				Message: "empty tx hash",
+			}
+		}
+		return &BroadcastResult{TxHash: resp.Result}, nil
 	}
-	return &BroadcastResult{TxHash: resp.Result}, nil
+	return nil, lastRPCErr
 }
 
 // =============================================================================
@@ -335,6 +391,9 @@ func (c *Client) jsonRPC(ctx context.Context, url, method string, params any, ou
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if forceClose, _ := ctx.Value(bcastForceNewConnKey{}).(bool); forceClose {
+		req.Close = true
+	}
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

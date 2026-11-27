@@ -48,7 +48,10 @@ export function useNetworks(): NetworksState {
   const query = useQuery({
     queryKey: ['bridge-networks', cfg.apiHost, cfg.env],
     queryFn: async ({ signal }): Promise<ApiNetwork[]> => {
-      const url = new URL('/api/networks', cfg.apiHost)
+      const baseHost =
+        cfg.apiHost ||
+        (typeof window !== 'undefined' ? window.location.origin : 'http://localhost')
+      const url = new URL('/api/networks', baseHost)
       // app/server (routes/networks.ts) selects between mainnetSettings,
       // testnetSettings, devnetSettings based on ?version. Without this
       // query param the server defaults to mainnet, so a testnet env build

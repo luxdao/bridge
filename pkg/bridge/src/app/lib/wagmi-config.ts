@@ -31,7 +31,58 @@ import {
   polygonAmoy,
   sepolia,
 } from 'viem/chains'
-import type { Chain as ViemChain } from 'viem/chains'
+import { defineChain, type Chain as ViemChain } from 'viem'
+
+const luxMainnetChain = defineChain({
+  id: 96369,
+  name: 'Lux',
+  nativeCurrency: { name: 'Lux', symbol: 'LUX', decimals: 18 },
+  rpcUrls: { default: { http: ['https://api.lux.network/v1/chain/C/rpc'] } },
+  blockExplorers: { default: { name: 'Lux Explorer', url: 'https://explore.lux.network' } },
+})
+
+const luxTestnetChain = defineChain({
+  id: 96368,
+  name: 'Lux Testnet',
+  nativeCurrency: { name: 'Lux', symbol: 'LUX', decimals: 18 },
+  rpcUrls: { default: { http: ['https://api-testnet.lux.network/v1/chain/C/rpc'] } },
+  blockExplorers: { default: { name: 'Lux Testnet Explorer', url: 'https://explore.lux-test.network' } },
+  testnet: true,
+})
+
+const hanzoMainnetChain = defineChain({
+  id: 36963,
+  name: 'Hanzo Network',
+  nativeCurrency: { name: 'Hanzo AI', symbol: 'AI', decimals: 18 },
+  rpcUrls: { default: { http: ['https://rpc.hanzo.network/v1/chain/hanzo'] } },
+  blockExplorers: { default: { name: 'Hanzo Explorer', url: 'https://explore.hanzo.network' } },
+})
+
+const hanzoTestnetChain = defineChain({
+  id: 36962,
+  name: 'Hanzo Network Testnet',
+  nativeCurrency: { name: 'Hanzo AI', symbol: 'AI', decimals: 18 },
+  rpcUrls: { default: { http: ['https://rpc.hanzo-test.network/v1/chain/hanzo'] } },
+  blockExplorers: { default: { name: 'Hanzo Explorer', url: 'https://explore.hanzo.network' } },
+  testnet: true,
+})
+
+const zooMainnetChain = defineChain({
+  id: 200200,
+  name: 'Zoo',
+  nativeCurrency: { name: 'Zoo', symbol: 'ZOO', decimals: 18 },
+  rpcUrls: { default: { http: ['https://api.zoo.network/v1/chain/C/rpc'] } },
+  blockExplorers: { default: { name: 'Zoo Explorer', url: 'https://explore.zoo.network' } },
+})
+
+const zooTestnetChain = defineChain({
+  id: 200201,
+  name: 'Zoo Testnet',
+  nativeCurrency: { name: 'Zoo', symbol: 'ZOO', decimals: 18 },
+  rpcUrls: { default: { http: ['https://api.zoo-test.network/v1/chain/zoo'] } },
+  blockExplorers: { default: { name: 'Zoo Explorer', url: 'https://explore.zoo.network' } },
+  testnet: true,
+})
 import { createConfig, http, type Config, type CreateConnectorFn } from 'wagmi'
 import { coinbaseWallet, injected, walletConnect } from 'wagmi/connectors'
 
@@ -50,9 +101,22 @@ import type { BridgeConfig } from '../../types'
  * chains (Lux native, Solana, Bitcoin) don't appear here — they're signed
  * via the MPC threshold layer, not the user wallet.
  */
-const MAINNET_EVM_CHAINS: ViemChain[] = [mainnet, arbitrum, base, polygon, optimism, bsc]
+const MAINNET_EVM_CHAINS: ViemChain[] = [
+  mainnet,
+  luxMainnetChain,
+  hanzoMainnetChain,
+  zooMainnetChain,
+  arbitrum,
+  base,
+  polygon,
+  optimism,
+  bsc,
+]
 const TESTNET_EVM_CHAINS: ViemChain[] = [
   sepolia,
+  hanzoTestnetChain,
+  luxTestnetChain,
+  zooTestnetChain,
   arbitrumSepolia,
   baseSepolia,
   optimismSepolia,

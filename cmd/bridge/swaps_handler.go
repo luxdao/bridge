@@ -61,11 +61,13 @@ type serverQuote struct {
 // fields are required; deposit_address surfaces the MPC-derived
 // hot-wallet address when use_deposit_address=true.
 type serverSwap struct {
-	ID                 string `json:"id"`
-	Status             string `json:"status,omitempty"`
-	SourceNetwork      string `json:"source_network,omitempty"`
-	DestinationNetwork string `json:"destination_network,omitempty"`
-	DepositAddress     string `json:"deposit_address,omitempty"`
+	ID                 string  `json:"id"`
+	Status             string  `json:"status,omitempty"`
+	Amount             float64 `json:"amount,omitempty"`
+	SourceNetwork      string  `json:"source_network,omitempty"`
+	DestinationNetwork string  `json:"destination_network,omitempty"`
+	DepositAddress     string  `json:"deposit_address,omitempty"`
+	AppName            string  `json:"app_name,omitempty"`
 	// ReleaseAddress is the destination-network MPC address from which
 	// the bridge will pay the user. Surfaced for operator diagnostics
 	// (e.g. faucet/funder dashboards) and for the SDK to display the
@@ -112,6 +114,7 @@ type createSwapReq struct {
 	// unmarshal opaquely; narrowed to uint32 after validation.
 	DestinationTag    *int64 `json:"destination_tag,omitempty"`
 	Sender            string `json:"sender,omitempty"`
+	SourceTxHash      string `json:"source_tx_hash,omitempty"`
 	Refuel            bool   `json:"refuel"`
 	UseDepositAddress bool   `json:"use_deposit_address"`
 	UseTeleporter     bool   `json:"use_teleporter"`
@@ -317,6 +320,7 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 		DestinationAddress: req.DestinationAddress,
 		DestinationTag:     destTag,
 		Sender:             sender,
+		SourceTxHash:       req.SourceTxHash,
 		Refuel:             req.Refuel,
 		UseDepositAddress:  req.UseDepositAddress,
 		UseTeleporter:      false, // teleporter dispatch is off the happy path per architecture_mpc_vs_teleporter
@@ -334,6 +338,10 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 		swap.ReceiveAmount = net
 		swap.MinReceiveAmount = net * (1 - DefaultSlippage)
 		swap.ServiceFee = parseAmount(quoteSnap.FeeAmount)
+	} else if q, ok := standaloneQuote(req.SourceAsset, req.DestinationAsset, req.Amount, a.saleAssets); ok {
+		swap.ReceiveAmount = q.ReceiveAmount
+		swap.MinReceiveAmount = q.MinReceiveAmount
+		swap.ServiceFee = q.ServiceFee
 	}
 	if err := a.store.Create(c.Context(), swap); err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{
@@ -379,9 +387,11 @@ func swapToServerShape(sw *Swap) serverSwap {
 	return serverSwap{
 		ID:                 sw.ID,
 		Status:             string(sw.Status),
+		Amount:             sw.Amount,
 		SourceNetwork:      sw.SourceNetwork,
 		DestinationNetwork: sw.DestinationNetwork,
 		DepositAddress:     sw.DepositAddress,
+		AppName:            sw.AppName,
 		ReleaseAddress:     sw.ReleaseAddress,
 		ReceiveAmount:      sw.ReceiveAmount,
 		SourceTxHash:       sw.SourceTxHash,

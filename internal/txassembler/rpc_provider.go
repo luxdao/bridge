@@ -44,18 +44,23 @@ var defaultEndpoints = map[string]string{
 	"BASE_MAINNET":     "https://mainnet.base.org",
 	"BASE_SEPOLIA":     "https://sepolia.base.org",
 	"LUX_MAINNET":      "https://api.lux.network/v1/chain/C/rpc",
-	"LUX_TESTNET":      "https://api.lux-test.network/v1/chain/C/rpc",
+	"LUX_TESTNET":      "https://api-testnet.lux.network/v1/chain/C/rpc",
 	"ZOO_MAINNET":      "https://api.zoo.network/v1/chain/C/rpc",
-	"HANZO_MAINNET":    "https://api.hanzo.network/v1/chain/C/rpc",
+	"ZOO_TESTNET":      "https://api.zoo-test.network/v1/chain/zoo",
+	"HANZO_MAINNET":    "https://rpc.hanzo.network/v1/chain/hanzo",
+	"HANZO_TESTNET":    "https://rpc.hanzo-test.network/v1/chain/hanzo",
 	"PARS_MAINNET":     "https://api.pars.network/v1/chain/C/rpc",
 	"OSAGE_MAINNET":    "https://api.osage.network/v1/chain/C/rpc",
-	"ZOO_TESTNET":      "https://api.zoo-test.network/v1/chain/C/rpc",
 	"BSC_MAINNET":      "https://bsc-dataseed.binance.org",
 	"BSC_TESTNET":      "https://data-seed-prebsc-1-s1.binance.org:8545",
 	"POLYGON_MAINNET":  "https://polygon-rpc.com",
+	"POLYGON_AMOY":     "https://rpc-amoy.polygon.technology",
 	"ARBITRUM_MAINNET": "https://arb1.arbitrum.io/rpc",
+	"ARBITRUM_SEPOLIA": "https://sepolia-rollup.arbitrum.io/rpc",
 	"OPTIMISM_MAINNET": "https://mainnet.optimism.io",
+	"OPTIMISM_SEPOLIA": "https://sepolia.optimism.io",
 	"AVAX_MAINNET":     "https://api.avax.network/ext/bc/C/rpc",
+	"AVALANCHE_FUJI":   "https://api.avax-test.network/ext/bc/C/rpc",
 	"HOLESKY_TESTNET":  "https://ethereum-holesky-rpc.publicnode.com",
 	"ZORA_MAINNET":     "https://rpc.zora.energy",
 	"BLAST_MAINNET":    "https://rpc.blast.io",
@@ -145,13 +150,46 @@ func (p *RPCProvider) url(network string) string {
 // Provider implementation
 // =============================================================================
 
+type rpcForceNewConnKey struct{}
+
 // PendingNonce queries eth_getTransactionCount(address, "pending").
+// Multi-samples up to 4 times on HANZO_* (3 times generally) and returns the
+// maximum nonce observed so load-balanced endpoints with a lagging validator
+// seat never hand back a stale nonce.
 func (p *RPCProvider) PendingNonce(ctx context.Context, network, address string) (uint64, error) {
 	url := p.url(network)
 	if url == "" {
 		return 0, fmt.Errorf("txassembler: no RPC endpoint configured for %s", network)
 	}
 
+	samples := 3
+	if strings.HasPrefix(strings.ToUpper(network), "HANZO_") {
+		samples = 4
+	}
+
+	var maxNonce uint64
+	for i := 0; i < samples; i++ {
+		sampleCtx := ctx
+		if i > 0 {
+			sampleCtx = context.WithValue(ctx, rpcForceNewConnKey{}, true)
+		}
+		n, err := p.pendingNonceOnce(sampleCtx, url, address)
+		if err != nil {
+			if i == 0 {
+				return 0, err
+			}
+			// We already have at least one valid sample; don't fail the whole
+			// lookup if a later sample hit a transient upstream hiccup.
+			continue
+		}
+		if n > maxNonce {
+			maxNonce = n
+		}
+	}
+	return maxNonce, nil
+}
+
+func (p *RPCProvider) pendingNonceOnce(ctx context.Context, url, address string) (uint64, error) {
 	type resp struct {
 		Result string `json:"result"`
 		Error  *struct {
@@ -270,6 +308,9 @@ func (p *RPCProvider) jsonRPCOnce(ctx context.Context, url, method string, body 
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if forceClose, _ := ctx.Value(rpcForceNewConnKey{}).(bool); forceClose {
+		req.Close = true
+	}
 
 	resp, err := p.httpClient().Do(req)
 	if err != nil {

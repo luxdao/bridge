@@ -782,13 +782,7 @@ func (d *SigningDriver) signOne(ctx context.Context, sw *Swap) {
 		}
 	case d.assembler != nil && senderAddr != "":
 		var aerr error
-		unsigned, aerr = d.assembler.PreSign(ctx, txassembler.SwapIntent{
-			DestinationNetwork: sw.DestinationNetwork,
-			DestinationAsset:   sw.DestinationAsset,
-			DestinationAddress: sw.DestinationAddress,
-			Amount:             releaseAmount(sw),
-			SenderAddress:      senderAddr,
-		})
+		unsigned, aerr = d.assembler.PreSign(ctx, buildSwapIntentForEVM(sw, senderAddr))
 		if aerr != nil {
 			d.failures.Add(1)
 			if d.logger != nil {
@@ -1387,8 +1381,15 @@ func (d *SigningDriver) gasPrecheck(ctx context.Context, sw *Swap, u *txassemble
 	// Required cost = (gasLimit * gasPrice) + value. The assembler's
 	// Value is already in base units (wei); gasPrice is wei/gas;
 	// gasLimit is uint64. Use big.Int math to avoid overflow.
+	// When settling via AISale / BridgeSaleRouter (SaleContract != ""),
+	// value = 0 — AISale holds the native AI inventory, so the release
+	// wallet only pays gasLimit * gasPrice.
 	gasCost := new(big.Int).Mul(u.GasPrice, new(big.Int).SetUint64(u.GasLimit))
-	required := new(big.Int).Add(gasCost, u.Value)
+	txValue := u.Value
+	if txValue == nil || isSaleContractSettlement(d.assembler, sw) {
+		txValue = big.NewInt(0)
+	}
+	required := new(big.Int).Add(gasCost, txValue)
 	if balance.Cmp(required) >= 0 {
 		return "", true
 	}
@@ -1400,7 +1401,7 @@ func (d *SigningDriver) gasPrecheck(ctx context.Context, sw *Swap, u *txassemble
 		balance.String(),
 		required.String(),
 		gasCost.String(),
-		u.Value.String(),
+		txValue.String(),
 		short.String(),
 	), false
 }

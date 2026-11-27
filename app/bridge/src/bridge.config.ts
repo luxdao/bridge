@@ -96,7 +96,8 @@ const brandDescription =
 // first. Today B-Chain answers a canned stub — identical bytes for any
 // method, any nonsense, or an empty body — so it is not yet somewhere to
 // point.
-const fallbackApiHost = ''
+const fallbackApiHost =
+  typeof window !== 'undefined' ? window.location.origin : ''
 const fallbackDocsUrl = 'https://docs.lux.network/bridge'
 
 // MPC endpoints. publicUrl is the m-chain (public threshold network, used
@@ -120,8 +121,8 @@ const fallbackMpcProtocol: NonNullable<BridgeMPCConfig['protocol']> = 'cggmp21'
 const envSlug = env('BRIDGE_ENV', 'mainnet') ?? 'mainnet'
 const isTestnetEnv = envSlug === 'testnet' || envSlug === 'devnet'
 const fallbackSupportedChainIds = isTestnetEnv
-  ? [11155111, 84532, 17000] // Sepolia, Base Sepolia, Holesky — the testnet pairs the bridge backend currently quotes.
-  : [1, 42161, 8453, 137, 10]
+  ? [36962, 96368, 200201, 11155111, 84532, 421614, 11155420, 17000]
+  : [36963, 96369, 200200, 1, 42161, 8453, 137, 10]
 const fallbackDefaultChainId = isTestnetEnv ? 11155111 : 1
 
 /**

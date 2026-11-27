@@ -99,13 +99,21 @@ export interface QuoteParams {
   useDepositAddress?: boolean
 }
 
+function resolveApiBase(apiHost: string): string {
+  if (apiHost) return apiHost
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin
+  }
+  return 'http://localhost'
+}
+
 /** GET `/api/quote?source_network=…` — REST transport. */
 async function fetchQuoteViaRest(
   apiHost: string,
   params: QuoteParams,
   signal?: AbortSignal,
 ): Promise<ServerQuote> {
-  const url = new URL('/api/quote', apiHost)
+  const url = new URL('/api/quote', resolveApiBase(apiHost))
   url.searchParams.set('source_network', params.sourceNetwork)
   url.searchParams.set('source_token', params.sourceToken)
   url.searchParams.set('destination_network', params.destinationNetwork)
@@ -302,7 +310,7 @@ async function createSwapViaRest(
   params: CreateSwapParams,
   opts: { idempotencyKey?: string; signal?: AbortSignal } = {},
 ): Promise<ServerSwap> {
-  const url = new URL('/api/swaps', apiHost)
+  const url = new URL('/api/swaps', resolveApiBase(apiHost))
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
 
@@ -392,7 +400,7 @@ async function getSwapViaRest(
   swapId: string,
   signal?: AbortSignal,
 ): Promise<ServerSwap> {
-  const url = new URL(`/api/swaps/${encodeURIComponent(swapId)}`, apiHost)
+  const url = new URL(`/api/swaps/${encodeURIComponent(swapId)}`, resolveApiBase(apiHost))
   const resp = await fetch(url.toString(), { signal })
   if (!resp.ok) {
     const body = await safeJson(resp)

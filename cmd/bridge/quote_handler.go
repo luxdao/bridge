@@ -4,6 +4,7 @@
 package main
 
 import (
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,7 +49,8 @@ func (a *API) quoteNative(c *zip.Ctx) error {
 			"detail": "required: source_network, source_token, destination_network, destination_token, amount",
 		})
 	}
-	if _, err := strconv.ParseFloat(amt, 64); err != nil {
+	amtFloat, err := strconv.ParseFloat(amt, 64)
+	if err != nil || amtFloat <= 0 || math.IsNaN(amtFloat) || math.IsInf(amtFloat, 0) {
 		return c.JSON(http.StatusBadRequest, map[string]string{
 			"error":  "bad_amount",
 			"detail": "amount must be a positive number",
@@ -56,6 +58,13 @@ func (a *API) quoteNative(c *zip.Ctx) error {
 	}
 
 	if a.bchain == nil {
+		if q, ok := standaloneQuote(srcTok, dstTok, amtFloat, a.saleAssets); ok {
+			return c.JSON(http.StatusOK, envelope{Data: map[string]any{
+				"quote":  q,
+				"refuel": nil,
+				"reward": struct{}{},
+			}})
+		}
 		return c.JSON(http.StatusServiceUnavailable, map[string]string{
 			"error":  "bchain_unavailable",
 			"detail": "set --bchain-url to enable native quotes (B-Chain is the source of truth)",

@@ -14,6 +14,7 @@ import (
 	"github.com/luxfi/bridge/internal/bchain"
 	"github.com/luxfi/bridge/internal/depositcheck"
 	"github.com/luxfi/bridge/internal/mchain"
+	"github.com/luxfi/bridge/internal/txassembler"
 	"github.com/zap-proto/zip"
 )
 
@@ -61,10 +62,14 @@ type API struct {
 	releaseStore mchain.ReleaseWalletStore
 
 	// Native swap CRUD. The B-Chain VM owns authoritative settlement;
-	// this store is a UX cache (see swap_store.go). When store and
-	// bchain are both non-nil the native handlers register and replace
-	// the legacy reverse-proxy.
+	// this store is a UX cache (see swap_store.go). When store is
+	// non-nil (and either bchain is set or no legacy --backend proxy is
+	// configured) the native handlers register.
 	store SwapStore
+
+	// saleAssets holds optional AISale bridged-asset rates configured via
+	// BRIDGE_HANZO_SALE_ASSETS for standalone AI sale quotes.
+	saleAssets map[string]txassembler.SaleAsset
 
 	// walletHealthSnapshot returns the cached per-network release-wallet
 	// canary-sign results from the WalletHealthPoller background loop.
@@ -160,6 +165,15 @@ func (a *API) SetReleaseStore(rs mchain.ReleaseWalletStore) {
 	a.releaseStore = rs
 }
 
+// SetSaleAssets wires AISale bridged-asset rate overrides for standalone quotes.
+func (a *API) SetSaleAssets(assets map[string]txassembler.SaleAsset) {
+	a.saleAssets = assets
+}
+
+func (a *API) nativeSwapsEnabled() bool {
+	return a.store != nil && (a.bchain != nil || a.backend == "")
+}
+
 // Register mounts the public surface: config reads, quote, swap create,
 // and swap read by id. The /v1/bridge prefix matches what the SPA fetches
 // and what hanzo/ingress routes externally.
@@ -186,23 +200,8 @@ func (a *API) Register(app *zip.App) {
 	// JSON-RPC surface for bridge_getProfile (and future bridge_* methods).
 	app.Post("/v1/bridge/rpc", a.rpc)
 
-	// Native swap CRUD takes precedence when a SwapStore + bchain
-	// client are configured. Falls back to the legacy reverse-proxy /
-	// 503 otherwise. The B-Chain VM (chains/bridgevm) owns
-	// authoritative quote + settlement; native handlers cache locally
-	// and refresh from chain on demand.
-	//
-	// We mount each handler at TWO prefixes:
-	//   - /v1/bridge/* — the externally-routed path (ingress, public docs).
-	//   - /api/*       — the path the embedded SPA's TS SDK
-	//                    (pkg/bridge/src/app/lib/bridge-api.ts) actually
-	//                    calls. Same-origin requests from the SPA in
-	//                    cmd/bridge land here directly; without these
-	//                    aliases the SPA's /api/quote and /api/swaps
-	//                    requests would fall through to the SPA catch-all
-	//                    and return HTML instead of JSON.
 	proxied := a.proxied()
-	if a.store != nil && a.bchain != nil {
+	if a.nativeSwapsEnabled() {
 		app.Get("/v1/bridge/quote", a.quoteNative)
 		app.Post("/v1/bridge/swaps", a.swapsCreateNative)
 		app.Get("/v1/bridge/swaps/:id", a.swapsGetNative)
@@ -216,34 +215,11 @@ func (a *API) Register(app *zip.App) {
 
 		app.All("/api/quote", proxied)
 		app.Post("/api/swaps", proxied)
-		// The SDK's per-swap legs (transfer, payout, mpcsign, getsig)
-		// live under this prefix on the backend and are forwarded
-		// unchanged. `+` and not `*`: `*` matches the empty remainder,
-		// so it forwards GET /api/swaps as well and hands back the list
-		// this route split is here to withhold.
-		//
-		// There is no /v1/bridge twin: the Director strips /v1/bridge,
-		// and the backend mounts its swap router at /api/swaps
-		// (app/server/src/server.ts), so a /v1/bridge/swaps/… request
-		// arrives at /swaps/… — a path space with no routes on it,
-		// whatever the sub-path spells.
-		// mpcsign asks the MPC to sign for a swap id the caller names, and
-		// the backend router it reaches carries no authentication of any
-		// kind. It has no caller in the SPA — the hooks reach getsig,
-		// payout and transfer, never this — so it is an operator action
-		// wearing a public path, and it is registered on the operator
-		// listener below instead. Declared BEFORE the wildcard, because
-		// routes match in registration order and the wildcard would
-		// otherwise swallow it.
 		app.All("/api/swaps/mpcsign/+", absent)
 
 		app.All("/api/swaps/+", proxied)
 	}
 	if a.bchain != nil {
-		// /v1/bridge/info exposes signer-set info from BridgeVM (the
-		// LP-333 chain). Currently passes through the speculative
-		// bridge_getInfo method until we add the real
-		// bridge_getSignerSetInfo client method.
 		app.Get("/v1/bridge/info", a.infoNative)
 	}
 
@@ -253,18 +229,6 @@ func (a *API) Register(app *zip.App) {
 	app.All("/v1/bridge/explorer/*", proxied)
 }
 
-// RegisterAdmin mounts the operator surface. Nothing here identifies its
-// caller, so it goes on the listener main.go opens for --admin-addr, which
-// the ingress does not route — the only place these can be reached from is
-// the place an operator is.
-//
-// Three kinds of thing live here. The swap list carries every id plus the
-// signature and signed destination tx minted for it. /metrics names the MPC
-// release wallets and says which of them cannot sign right now. The deposit
-// poll turns one request into a source-chain RPC call with caller-chosen
-// arguments. Each is worth having and none is worth answering anonymously.
-// absent answers as though nothing were mounted, so a path served elsewhere
-// reads from the public edge exactly like one that does not exist.
 func absent(c *zip.Ctx) error {
 	return c.JSON(http.StatusNotFound, map[string]string{"error": "not_found"})
 }
@@ -273,19 +237,10 @@ func (a *API) RegisterAdmin(app *zip.App) {
 	// Prometheus metrics including bridge_classical_compat_total.
 	app.Get("/metrics", a.metrics)
 
-	if a.store != nil && a.bchain != nil {
+	if a.nativeSwapsEnabled() {
 		app.Get("/v1/bridge/swaps", a.swapsListNative)
 		app.Get("/api/swaps", a.swapsListNative)
 
-		// Force a swap to re-sign, to recover after a destination-chain
-		// reject of the previously-built raw tx; or write a raw tx the
-		// operator derived out of band (mpcd dedupes a re-sign request,
-		// but a low-s canonicalization of the prior signature is already
-		// in hand) so the broadcast driver pushes it on the next tick.
-		//
-		// Both take any swap id and no proof, so they stay off unless an
-		// operator asks for them: two decisions, not one, before an
-		// arbitrary caller can rewind a swap.
 		if a.adminRoutes {
 			app.Post("/admin/swaps/:id/reset", a.swapsResetNative)
 			app.Post("/admin/swaps/:id/inject-raw-tx", a.swapsInjectRawTxNative)
@@ -294,13 +249,8 @@ func (a *API) RegisterAdmin(app *zip.App) {
 		app.Get("/api/swaps", a.proxied())
 	}
 
-	// Where mpcsign lives now. See the note beside its refusal on the public
-	// listener.
 	app.All("/api/swaps/mpcsign/+", a.proxied())
 
-	// The deposit poll reads the source-chain balance at an address. Not
-	// part of the SDK's happy path — BridgeVM owns deposit advancement in
-	// the target architecture.
 	if a.depcheck != nil {
 		app.Post("/v1/bridge/check-deposit", a.checkDepositNative)
 	}
@@ -353,10 +303,21 @@ type apiCurrency struct {
 func (a *API) networks(c *zip.Ctx) error {
 	version := strings.ToLower(c.Query("version"))
 	wantTestnet := version == "testnet" || version == "devnet"
-	// Empty / unknown / "mainnet" → mainnet rows. We intentionally do
-	// NOT return both — mixing mainnet + testnet in one response
-	// confuses the SPA's chain picker.
-	filterByVersion := version != ""
+
+	// Only apply ?version filtering when the loaded config mixes mainnet and
+	// testnet networks. When booted with a dedicated single-env YAML such as
+	// networks.testnet.yaml (all isTestnet=true), return cfg.Networks directly
+	// regardless of ?version= so clients without ?version=testnet still receive
+	// the active chains.
+	var hasMainnet, hasTestnet bool
+	for _, net := range a.cfg.Networks {
+		if net.IsTestnet {
+			hasTestnet = true
+		} else {
+			hasMainnet = true
+		}
+	}
+	filterByVersion := version != "" && hasMainnet && hasTestnet
 
 	out := make([]apiNetwork, 0, len(a.cfg.Networks))
 	for _, net := range a.cfg.Networks {

@@ -31,6 +31,17 @@ networks:
     txExplorerTpl: https://sepolia.etherscan.io/tx/{tx}
     addrExplorerTpl: https://sepolia.etherscan.io/address/{addr}
 
+  - internalName: HANZO_TESTNET
+    displayName: Hanzo Network Testnet
+    nativeCurrency: AI
+    chainId: "36962"
+    type: evm
+    isTestnet: true
+    isFeatured: true
+    avgCompletion: 30s
+    txExplorerTpl: https://explore.hanzo.network/tx/{tx}
+    addrExplorerTpl: https://explore.hanzo.network/address/{addr}
+
   - internalName: LUX_TESTNET
     displayName: Lux Testnet
     nativeCurrency: LUX
@@ -41,6 +52,17 @@ networks:
     avgCompletion: 1m
     txExplorerTpl: https://explore.lux-test.network/tx/{tx}
     addrExplorerTpl: https://explore.lux-test.network/address/{addr}
+
+  - internalName: ZOO_TESTNET
+    displayName: Zoo Testnet
+    nativeCurrency: ZOO
+    chainId: "200201"
+    type: evm
+    isTestnet: true
+    isFeatured: true
+    avgCompletion: 30s
+    txExplorerTpl: https://explore.zoo.network/tx/{tx}
+    addrExplorerTpl: https://explore.zoo.network/address/{addr}
 
   - internalName: BASE_SEPOLIA
     displayName: Base Sepolia
@@ -169,10 +191,20 @@ tokens:
     contract: "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"
     network: ETHEREUM_SEPOLIA
 
+  - asset: AI
+    name: Hanzo AI
+    decimals: 18
+    network: HANZO_TESTNET
+
   - asset: LUX
     name: Lux
     decimals: 18
     network: LUX_TESTNET
+
+  - asset: ZOO
+    name: Zoo
+    decimals: 18
+    network: ZOO_TESTNET
 
   - asset: ETH
     name: Ether

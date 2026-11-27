@@ -110,14 +110,20 @@ var networkAddressType = map[string]AddressType{
 	"ZOO_TESTNET":      AddressTypeETH,
 	"ZOO_DEVNET":       AddressTypeETH,
 	"HANZO_MAINNET":    AddressTypeETH,
+	"HANZO_TESTNET":    AddressTypeETH,
+	"HANZO_DEVNET":     AddressTypeETH,
 	"PARS_MAINNET":     AddressTypeETH,
 	"OSAGE_MAINNET":    AddressTypeETH,
 	"BSC_MAINNET":      AddressTypeETH,
 	"BSC_TESTNET":      AddressTypeETH,
 	"POLYGON_MAINNET":  AddressTypeETH,
+	"POLYGON_AMOY":     AddressTypeETH,
 	"ARBITRUM_MAINNET": AddressTypeETH,
+	"ARBITRUM_SEPOLIA": AddressTypeETH,
 	"OPTIMISM_MAINNET": AddressTypeETH,
+	"OPTIMISM_SEPOLIA": AddressTypeETH,
 	"AVAX_MAINNET":     AddressTypeETH,
+	"AVALANCHE_FUJI":   AddressTypeETH,
 	"FANTOM_MAINNET":   AddressTypeETH,
 	"CELO_MAINNET":     AddressTypeETH,
 	"GNOSIS_MAINNET":   AddressTypeETH,
@@ -611,7 +617,60 @@ type signResultWire struct {
 	Signature  string `json:"signature"`
 	SessionID  string `json:"session_id"`
 	ResultType string `json:"result_type"`
+	Status     string `json:"status"`
 	Error      string `json:"error"`
+}
+
+// SignNetworkFor maps an AddressType to the canonical network name
+// expected by the live mpcd internal POST /sign endpoint.
+func SignNetworkFor(addrType AddressType) string {
+	switch addrType {
+	case AddressTypeBTC:
+		return "bitcoin"
+	case AddressTypeSOL:
+		return "solana"
+	case AddressTypeTON:
+		return "ton"
+	case AddressTypeXRP:
+		return "xrp"
+	default:
+		return "ethereum"
+	}
+}
+
+// inferSignAddressType resolves the AddressType for a signing request from
+// walletID (e.g. "bridge-bitcoin_testnet-1718000000" or
+// "bridge-release-solana_devnet-1") and curve hint.
+func inferSignAddressType(walletID string, curve Curve) AddressType {
+	trimmed := strings.TrimPrefix(strings.ToLower(walletID), "bridge-")
+	trimmed = strings.TrimPrefix(trimmed, "release-")
+	if lastDash := strings.LastIndexByte(trimmed, '-'); lastDash > 0 {
+		if t, ok := AddressTypeFor(strings.ToUpper(trimmed[:lastDash])); ok {
+			return t
+		}
+	}
+	if t, ok := AddressTypeFor(strings.ToUpper(trimmed)); ok {
+		return t
+	}
+	lower := strings.ToLower(walletID)
+	if curve == CurveEd25519 {
+		if strings.Contains(lower, "ton") {
+			return AddressTypeTON
+		}
+		return AddressTypeSOL
+	}
+	switch {
+	case strings.Contains(lower, "bitcoin") || strings.HasPrefix(lower, "btc-") || strings.Contains(lower, "-btc-"):
+		return AddressTypeBTC
+	case strings.Contains(lower, "xrp"):
+		return AddressTypeXRP
+	case strings.Contains(lower, "ton_") || strings.HasPrefix(lower, "ton-") || strings.Contains(lower, "-ton-"):
+		return AddressTypeTON
+	case strings.Contains(lower, "solana") || strings.HasPrefix(lower, "sol-") || strings.Contains(lower, "-sol-"):
+		return AddressTypeSOL
+	default:
+		return AddressTypeETH
+	}
 }
 
 // SignForWallet requests a threshold signature on `messageHex` from
@@ -706,20 +765,24 @@ func (c *Client) SignForWalletOnProtocolWithOrg(ctx context.Context, walletID, m
 		return c.signViaDashboard(ctx, walletID, messageHex, orgID, curve, protocol)
 	}
 
-	// Legacy path: ${APIURL}/sign — kept for in-process mocks and any
-	// future internal-API rev that grows a /sign route. The live
-	// cluster does NOT serve this; configuring only APIURL is a
-	// misconfiguration we surface clearly.
+	// Internal mpcd API path: ${APIURL}/sign — used by live 3-node threshold
+	// mpcd cluster AND in-process test mocks.
 	if c.APIURL == "" {
 		return nil, &MPCError{Op: "sign", Message: "neither APIURL nor DashboardURL configured"}
 	}
 
+	addrType := inferSignAddressType(walletID, curve)
+	sha256sum := sha256.Sum256([]byte(orgID + "|" + walletID + "|" + messageHex))
+	idempotencyKey := hex.EncodeToString(sha256sum[:16])
+
 	legacyBody := map[string]string{
-		"org_id":    orgID,
-		"wallet_id": walletID,
-		"message":   messageHex,
-		// curve is forwarded so legacy mocks can branch on it. Production
-		// runs through the dashboard path above.
+		"org_id":          orgID,
+		"wallet_id":       walletID,
+		"network":         SignNetworkFor(addrType),
+		"payload_hash":    strings.TrimPrefix(strings.TrimPrefix(messageHex, "0x"), "0X"),
+		"message":         messageHex,
+		"idempotency_key": idempotencyKey,
+		// curve is forwarded so legacy mocks can branch on it.
 		"curve": string(curve),
 	}
 	// Same opt-in semantic as the dashboard path: omit "protocol" when
@@ -775,14 +838,28 @@ func (c *Client) SignForWalletOnProtocolWithOrg(ctx context.Context, walletID, m
 			Message:    fmt.Sprintf("decode response: %v (body=%s)", err, truncate(respBody, 200)),
 		}
 	}
-	if result.ResultType != "" && result.ResultType != "success" {
-		msg := result.Error
-		if msg == "" {
-			msg = "unknown"
+	if result.Error != "" {
+		prefix := "error"
+		if result.ResultType != "" {
+			prefix = "result_type=" + result.ResultType
+		} else if result.Status != "" {
+			prefix = "status=" + result.Status
 		}
 		return nil, &MPCError{
 			Op:      "sign",
-			Message: fmt.Sprintf("result_type=%s: %s", result.ResultType, msg),
+			Message: fmt.Sprintf("%s: %s", prefix, result.Error),
+		}
+	}
+	if result.ResultType != "" && result.ResultType != "success" {
+		return nil, &MPCError{
+			Op:      "sign",
+			Message: fmt.Sprintf("result_type=%s: unknown", result.ResultType),
+		}
+	}
+	if result.Status != "" && result.Status != "signed" && result.Status != "success" {
+		return nil, &MPCError{
+			Op:      "sign",
+			Message: fmt.Sprintf("status=%s: unknown", result.Status),
 		}
 	}
 	if result.Signature == "" {

@@ -39,6 +39,7 @@ var evmChainIDs = map[string]int64{
 	"ZOO_MAINNET":   200200,
 	"ZOO_TESTNET":   200201,
 	"HANZO_MAINNET": 36963,
+	"HANZO_TESTNET": 36962,
 	"PARS_MAINNET":  494949,
 	"OSAGE_MAINNET": 1872,
 
@@ -48,11 +49,15 @@ var evmChainIDs = map[string]int64{
 	"BASE_MAINNET":     8453,
 	"BASE_SEPOLIA":     84532,
 	"POLYGON_MAINNET":  137,
+	"POLYGON_AMOY":     80002,
 	"BSC_MAINNET":      56,
 	"BSC_TESTNET":      97,
 	"ARBITRUM_MAINNET": 42161,
+	"ARBITRUM_SEPOLIA": 421614,
 	"OPTIMISM_MAINNET": 10,
+	"OPTIMISM_SEPOLIA": 11155420,
 	"AVAX_MAINNET":     43114,
+	"AVALANCHE_FUJI":   43113,
 }
 
 // configureEVM registers every EVM network the config declares.

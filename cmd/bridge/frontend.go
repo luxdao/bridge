@@ -77,16 +77,29 @@ func NewFrontend(cfg Config, overlay string, tcfg *tenant.Config) (*Frontend, er
 	if err != nil {
 		return nil, fmt.Errorf("read index.html: %w", err)
 	}
-	return &Frontend{cfg: cfg, root: root, index: brandIndex(idx, tcfg), overlay: overlay, runtimeEnv: buildRuntimeEnv(tcfg)}, nil
+	return &Frontend{cfg: cfg, root: root, index: brandIndex(idx, tcfg), overlay: overlay, runtimeEnv: buildRuntimeEnv(cfg, tcfg)}, nil
 }
 
 // buildRuntimeEnv projects the tenant brand + IAM config into the window.__ENV
-// keys the SPA's bridge.config.ts reads (BRIDGE_*). When there is no tenant
-// (the canonical Lux deployment), it returns an empty map so the SPA falls
-// back to its build-time @luxfi/brand defaults — Lux is unchanged. White-label
-// shims ship a tenant.yaml and get their brand applied at runtime, one image.
-func buildRuntimeEnv(tcfg *tenant.Config) map[string]string {
+// keys the SPA's bridge.config.ts reads (BRIDGE_*). Also propagates BRIDGE_ENV
+// when set or when cfg.Networks is purely testnet so the SPA automatically
+// displays the configured testnet chains without requiring ?version=testnet.
+func buildRuntimeEnv(cfg Config, tcfg *tenant.Config) map[string]string {
 	e := map[string]string{}
+	if envOverride := strings.TrimSpace(os.Getenv("BRIDGE_ENV")); envOverride != "" {
+		e["BRIDGE_ENV"] = envOverride
+	} else if len(cfg.Networks) > 0 {
+		allTestnet := true
+		for _, n := range cfg.Networks {
+			if !n.IsTestnet {
+				allTestnet = false
+				break
+			}
+		}
+		if allTestnet {
+			e["BRIDGE_ENV"] = "testnet"
+		}
+	}
 	if tcfg == nil {
 		return e
 	}

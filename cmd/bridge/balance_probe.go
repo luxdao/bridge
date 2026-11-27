@@ -131,12 +131,32 @@ func (c *BalanceProbeClient) BalanceAt(ctx context.Context, network, address str
 }
 
 // balanceEVM is the eth_getBalance path. Returns wei.
+// Samples up to 3 times when balance == 0 so a single hit on a lagging
+// validator seat behind a load-balanced RPC doesn't falsely report 0 on
+// a funded release wallet.
 func (c *BalanceProbeClient) balanceEVM(ctx context.Context, network, address string) (*big.Int, error) {
 	url := c.rpcURL(network)
 	if url == "" {
 		return nil, fmt.Errorf("balance_probe: no RPC URL configured for %s", network)
 	}
 
+	const maxZeroSamples = 3
+	for sample := 0; sample < maxZeroSamples; sample++ {
+		bal, err := c.balanceEVMOnce(ctx, url, address, sample > 0)
+		if err != nil {
+			if sample == 0 {
+				return nil, err
+			}
+			continue
+		}
+		if bal.Sign() > 0 {
+			return bal, nil
+		}
+	}
+	return big.NewInt(0), nil
+}
+
+func (c *BalanceProbeClient) balanceEVMOnce(ctx context.Context, url, address string, forceNewConn bool) (*big.Int, error) {
 	body, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      c.callSeq.Add(1),
@@ -144,7 +164,7 @@ func (c *BalanceProbeClient) balanceEVM(ctx context.Context, network, address st
 		"params":  []any{address, "latest"},
 	})
 
-	respBody, status, err := c.doRPC(ctx, url, body)
+	respBody, status, err := c.doRPCWithConn(ctx, url, body, forceNewConn)
 	if err != nil {
 		return nil, err
 	}
@@ -231,6 +251,10 @@ func (c *BalanceProbeClient) balanceSOL(ctx context.Context, network, address st
 // balanceSOL can share transport boilerplate without duplicating http
 // client management.
 func (c *BalanceProbeClient) doRPC(ctx context.Context, url string, body []byte) ([]byte, int, error) {
+	return c.doRPCWithConn(ctx, url, body, false)
+}
+
+func (c *BalanceProbeClient) doRPCWithConn(ctx context.Context, url string, body []byte, forceNewConn bool) ([]byte, int, error) {
 	callCtx, cancel := context.WithTimeout(ctx, c.Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodPost, url, bytes.NewReader(body))
@@ -239,6 +263,9 @@ func (c *BalanceProbeClient) doRPC(ctx context.Context, url string, body []byte)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	if forceNewConn {
+		req.Close = true
+	}
 	client := c.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: c.Timeout}

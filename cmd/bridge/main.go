@@ -366,8 +366,10 @@ func main() {
 	// natives everywhere); operators add custom tokens via a future
 	// config-file flag if needed.
 	tokenRegistry := tokens.DefaultRegistry()
+	cfgTokensAdded := registerConfigTokens(tokenRegistry, cfg.Tokens)
 	logger.Info("token registry loaded",
 		"size", tokenRegistry.Size(),
+		"config_tokens", cfgTokensAdded,
 	)
 
 	// Deposit-check client (ops diagnostic + deposit watcher backing).
@@ -535,7 +537,15 @@ func main() {
 	asmProvider := txassembler.NewRPCProvider(overrides, 8*time.Second)
 	asm := txassembler.New(asmProvider)
 	asm.Tokens = tokenRegistry
+	asm.SetNetwork("HANZO_TESTNET", txassembler.PerNetwork{ChainID: big.NewInt(36962), NativeDecimals: 18})
+	asm.SetNetwork("HANZO_MAINNET", txassembler.PerNetwork{ChainID: big.NewInt(36963), NativeDecimals: 18})
 	configureEVM(asm, cfg.Networks)
+	if _, saleAssets, err := configureHanzoSaleFromEnv(asm, logger); err != nil {
+		logger.Error("invalid Hanzo sale config", "err", err)
+		os.Exit(1)
+	} else if len(saleAssets) > 0 {
+		api.SetSaleAssets(saleAssets)
+	}
 
 	// XRP-side of the assembler. Without an XRPProvider the
 	// PreSignXRP path refuses to build — the signing driver short-

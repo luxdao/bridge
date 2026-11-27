@@ -53,9 +53,10 @@ networks:
     nativeCurrency: AI
     chainId: "36963"
     type: evm
+    isFeatured: true
     avgCompletion: 1m
-    txExplorerTpl: https://explore-hanzo.lux.network/tx/{tx}
-    addrExplorerTpl: https://explore-hanzo.lux.network/address/{addr}
+    txExplorerTpl: https://explore.hanzo.network/tx/{tx}
+    addrExplorerTpl: https://explore.hanzo.network/address/{addr}
 
   - internalName: PARS_MAINNET
     displayName: Pars

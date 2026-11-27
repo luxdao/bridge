@@ -44,6 +44,8 @@ type PerNetwork struct {
 	BridgeContract     string // 0x… address; empty ⇒ pure transfer mode
 	ReleaseSelector    [4]byte
 	NativeDecimals     int
+	SaleContract       string               // 0x... AISale contract address when deposit-to-contract is active
+	SaleBridgedAssets  map[string]SaleAsset // key = uppercase source asset ticker (BTC, ETH, SOL, TON, USDC, USDT, LUX, ZOO)
 }
 
 // Provider abstracts the destination-chain RPC operations the
@@ -182,6 +184,13 @@ type SwapIntent struct {
 	// from the eth_address slot of the keygen response. Used to
 	// query nonce; also goes into the v calculation post-signing.
 	SenderAddress string
+
+	// Source-leg fields used when settling via AISale.onBridgeDeposit.
+	SourceNetwork string
+	SourceAsset   string
+	SourceAmount  float64
+	SourceTxHash  string
+	AppName       string
 }
 
 // PreSign builds the unsigned transaction and returns the keccak256
@@ -195,72 +204,87 @@ func (a *Assembler) PreSign(ctx context.Context, in SwapIntent) (*Unsigned, erro
 		return nil, fmt.Errorf("txassembler: ChainID required for %s", in.DestinationNetwork)
 	}
 
-	// Resolve destination asset → contract + decimals. Three modes:
-	//   1. ERC-20 transfer:   token.Contract != ""  → tx targets the
-	//                         token contract with transfer() calldata
-	//                         and tx value = 0.
-	//   2. Bridge release:    cfg.BridgeContract != "" (and asset is
-	//                         native or unresolved) → tx targets the
-	//                         per-network bridge contract with
-	//                         release() calldata and tx value = 0.
-	//   3. Pure transfer:     fallback. tx targets the recipient
-	//                         directly with the native amount as
-	//                         tx value and empty calldata.
-	var tokenInfo *tokens.Info
-	if a.Tokens != nil && in.DestinationAsset != "" {
-		if info, ok := a.Tokens.Lookup(in.DestinationNetwork, in.DestinationAsset); ok {
-			tokenInfo = info
-		}
-	}
+	var (
+		to          []byte
+		data        []byte
+		value       *big.Int
+		minGasLimit uint64
+		err         error
+	)
 
-	decimals := cfg.NativeDecimals
-	if decimals == 0 {
-		decimals = 18 // ETH/LUX/BNB/etc.
-	}
-	if tokenInfo != nil {
-		decimals = tokenInfo.Decimals
-	}
-	value, err := floatToWei(in.Amount, decimals)
-	if err != nil {
-		return nil, err
-	}
-
-	// Determine `to` + `data` based on mode.
-	var to []byte
-	var data []byte
-	switch {
-	case tokenInfo != nil && !tokenInfo.IsNative():
-		// Mode 1: ERC-20 transfer
-		to, err = parseAddress(tokenInfo.Contract)
+	if IsSaleDepositIntent(cfg, in) {
+		to, data, err = a.buildSaleDepositTx(cfg, in)
 		if err != nil {
-			return nil, fmt.Errorf("ERC-20 contract address %s/%s: %w",
-				in.DestinationNetwork, in.DestinationAsset, err)
+			return nil, err
 		}
-		recipient, err := parseAddress(in.DestinationAddress)
-		if err != nil {
-			return nil, fmt.Errorf("DestinationAddress: %w", err)
-		}
-		data = buildABIWordCall(erc20TransferSelector[:], recipient, value)
-		value = big.NewInt(0) // ERC-20 tx carries no ETH value
-
-	case cfg.BridgeContract != "":
-		// Mode 2: bridge-contract release
-		to, err = parseAddress(cfg.BridgeContract)
-		if err != nil {
-			return nil, fmt.Errorf("BridgeContract: %w", err)
-		}
-		recipient, err := parseAddress(in.DestinationAddress)
-		if err != nil {
-			return nil, fmt.Errorf("DestinationAddress: %w", err)
-		}
-		data = buildABIWordCall(cfg.ReleaseSelector[:], recipient, value)
 		value = big.NewInt(0)
+		minGasLimit = saleDepositGasLimit
+	} else {
+		// Resolve destination asset → contract + decimals. Three modes:
+		//   1. ERC-20 transfer:   token.Contract != ""  → tx targets the
+		//                         token contract with transfer() calldata
+		//                         and tx value = 0.
+		//   2. Bridge release:    cfg.BridgeContract != "" (and asset is
+		//                         native or unresolved) → tx targets the
+		//                         per-network bridge contract with
+		//                         release() calldata and tx value = 0.
+		//   3. Pure transfer:     fallback. tx targets the recipient
+		//                         directly with the native amount as
+		//                         tx value and empty calldata.
+		var tokenInfo *tokens.Info
+		if a.Tokens != nil && in.DestinationAsset != "" {
+			if info, ok := a.Tokens.Lookup(in.DestinationNetwork, in.DestinationAsset); ok {
+				tokenInfo = info
+			}
+		}
 
-	default:
-		// Mode 3: pure native transfer
-		to, err = parseAddress(in.DestinationAddress)
+		decimals := cfg.NativeDecimals
+		if decimals == 0 {
+			decimals = 18 // ETH/LUX/BNB/etc.
+		}
+		if tokenInfo != nil {
+			decimals = tokenInfo.Decimals
+		}
+		value, err = floatToWei(in.Amount, decimals)
 		if err != nil {
-			return nil, fmt.Errorf("DestinationAddress: %w", err)
+			return nil, err
+		}
+
+		// Determine `to` + `data` based on mode.
+		switch {
+		case tokenInfo != nil && !tokenInfo.IsNative():
+			// Mode 1: ERC-20 transfer
+			to, err = parseAddress(tokenInfo.Contract)
+			if err != nil {
+				return nil, fmt.Errorf("ERC-20 contract address %s/%s: %w",
+					in.DestinationNetwork, in.DestinationAsset, err)
+			}
+			recipient, err := parseAddress(in.DestinationAddress)
+			if err != nil {
+				return nil, fmt.Errorf("DestinationAddress: %w", err)
+			}
+			data = buildABIWordCall(erc20TransferSelector[:], recipient, value)
+			value = big.NewInt(0) // ERC-20 tx carries no ETH value
+
+		case cfg.BridgeContract != "":
+			// Mode 2: bridge-contract release
+			to, err = parseAddress(cfg.BridgeContract)
+			if err != nil {
+				return nil, fmt.Errorf("BridgeContract: %w", err)
+			}
+			recipient, err := parseAddress(in.DestinationAddress)
+			if err != nil {
+				return nil, fmt.Errorf("DestinationAddress: %w", err)
+			}
+			data = buildABIWordCall(cfg.ReleaseSelector[:], recipient, value)
+			value = big.NewInt(0)
+
+		default:
+			// Mode 3: pure native transfer
+			to, err = parseAddress(in.DestinationAddress)
+			if err != nil {
+				return nil, fmt.Errorf("DestinationAddress: %w", err)
+			}
 		}
 	}
 
@@ -279,6 +303,9 @@ func (a *Assembler) PreSign(ctx context.Context, in SwapIntent) (*Unsigned, erro
 		}
 	}
 	gasLimit := cfg.DefaultGasLimit
+	if minGasLimit > 0 && gasLimit < minGasLimit {
+		gasLimit = minGasLimit
+	}
 	if gasLimit == 0 {
 		if len(data) == 0 {
 			gasLimit = 21000 // standard plain transfer
