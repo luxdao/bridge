@@ -169,6 +169,7 @@ var defaultTokens = []Info{
 	// Hanzo, Pars and Osage — native only. Symbols are the ones each
 	// chain's own registry reports; Hanzo's coin is AI, not HANZO.
 	{Network: "HANZO_MAINNET", Asset: "AI", Decimals: 18},
+	{Network: "HANZO_TESTNET", Asset: "AI", Decimals: 18},
 	{Network: "PARS_MAINNET", Asset: "PARS", Decimals: 18},
 	{Network: "OSAGE_MAINNET", Asset: "OSG", Decimals: 18},
 

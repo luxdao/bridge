@@ -167,3 +167,63 @@ func TestEstateChainIDsAreConfigured(t *testing.T) {
 		}
 	}
 }
+
+func TestHanzoTestnetAgreement(t *testing.T) {
+	const (
+		network  = "HANZO_TESTNET"
+		chainID  = int64(36962)
+		asset    = "AI"
+		endpoint = "https://rpc.hanzo-test.network/v1/chain/hanzo"
+	)
+
+	if got, ok := mchain.AddressTypeFor(network); !ok || got != mchain.AddressTypeETH {
+		t.Fatalf("%s address type=(%v, %v), want (eth, true)", network, got, ok)
+	}
+	assembler := txassembler.DefaultEndpoints()
+	for _, table := range []struct {
+		name string
+		got  string
+	}{
+		{"depositcheck", depositcheck.RPCURLFor(network)},
+		{"broadcast", broadcast.RPCURLFor(network)},
+		{"txassembler", assembler[network]},
+	} {
+		if table.got != endpoint {
+			t.Errorf("%s in %s=%q, want %q", network, table.name, table.got, endpoint)
+		}
+	}
+	tok, ok := tokens.DefaultRegistry().Lookup(network, asset)
+	if !ok || tok.Decimals != 18 || tok.Contract != "" {
+		t.Errorf("%s %s token=%+v (ok=%v), want 18-dec native", network, asset, tok, ok)
+	}
+	asm := txassembler.New(nil)
+	configureEVM(asm, nil)
+	if net, ok := asm.Networks[network]; !ok || net.ChainID.Cmp(big.NewInt(chainID)) != 0 {
+		t.Errorf("%s assembler chainID=%v (ok=%v), want %d", network, net.ChainID, ok, chainID)
+	}
+
+	cfg, err := LoadConfig("networks.testnet.yaml")
+	if err != nil {
+		t.Fatalf("shipped testnet config does not load: %v", err)
+	}
+	app := newRigForConfig(t, cfg)
+	status, body := fireRequest(t, app, http.MethodGet, "/api/networks", nil)
+	if status != http.StatusOK {
+		t.Fatalf("status=%d body=%s", status, body)
+	}
+	found := false
+	for _, row := range decodeNetworks(t, body) {
+		if row["internal_name"] == network {
+			found = true
+			if got, _ := row["chain_id"].(string); got != itoa(chainID) {
+				t.Errorf("%s served as chain %q, want %q", network, got, itoa(chainID))
+			}
+			if got, _ := row["native_currency"].(string); got != asset {
+				t.Errorf("%s served with native %q, want %q", network, got, asset)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("%s missing from shipped networks.testnet.yaml", network)
+	}
+}

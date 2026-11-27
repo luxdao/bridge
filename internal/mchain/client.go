@@ -110,6 +110,7 @@ var networkAddressType = map[string]AddressType{
 	"ZOO_TESTNET":      AddressTypeETH,
 	"ZOO_DEVNET":       AddressTypeETH,
 	"HANZO_MAINNET":    AddressTypeETH,
+	"HANZO_TESTNET":    AddressTypeETH,
 	"PARS_MAINNET":     AddressTypeETH,
 	"OSAGE_MAINNET":    AddressTypeETH,
 	"BSC_MAINNET":      AddressTypeETH,

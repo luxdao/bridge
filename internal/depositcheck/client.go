@@ -70,6 +70,7 @@ var rpcURLs = map[string]string{
 	"LUX_TESTNET":      "https://api.lux-test.network/v1/chain/C/rpc",
 	"ZOO_MAINNET":      "https://api.zoo.network/v1/chain/C/rpc",
 	"HANZO_MAINNET":    "https://api.hanzo.network/v1/chain/C/rpc",
+	"HANZO_TESTNET":    "https://rpc.hanzo-test.network/v1/chain/hanzo",
 	"PARS_MAINNET":     "https://api.pars.network/v1/chain/C/rpc",
 	"OSAGE_MAINNET":    "https://api.osage.network/v1/chain/C/rpc",
 	"ZOO_TESTNET":      "https://api.zoo-test.network/v1/chain/C/rpc",
