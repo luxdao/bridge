@@ -66,4 +66,4 @@ COPY cmd/bridge/networks.example.yaml /etc/bridge/networks.yaml
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/bridge"]
-CMD ["--config=/etc/bridge/networks.yaml", "--addr=:8080"]
+CMD ["--config=/etc/bridge/networks.yaml", "--addr=http://:8080"]
