@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/luxfi/bridge/internal/bchain"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // quote_handler.go: thin REST → JSON-RPC pass-through for /v1/bridge/quote.

@@ -52,9 +52,9 @@ import (
 	"github.com/luxfi/bridge/internal/mchain"
 	"github.com/luxfi/bridge/internal/tokens"
 	"github.com/luxfi/bridge/internal/txassembler"
-	"github.com/zap-proto/fiber/v3"
-	"github.com/zap-proto/zip"
-	"github.com/zap-proto/zip/middleware"
+	"zap-proto.io/fiber/v3"
+	"zap-proto.io/zip"
+	"zap-proto.io/zip/middleware"
 )
 
 // =============================================================================

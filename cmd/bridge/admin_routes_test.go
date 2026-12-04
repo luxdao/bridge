@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zap-proto/zip"
-	middleware "github.com/zap-proto/zip/middleware"
+	"zap-proto.io/zip"
+	middleware "zap-proto.io/zip/middleware"
 
 	"github.com/luxfi/bridge/internal/bchain"
 )

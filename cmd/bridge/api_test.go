@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/luxfi/bridge"
-	"github.com/zap-proto/zip"
-	middleware "github.com/zap-proto/zip/middleware"
+	"zap-proto.io/zip"
+	middleware "zap-proto.io/zip/middleware"
 )
 
 // apiRig is a minimal API+App pair for exercising the read-only REST

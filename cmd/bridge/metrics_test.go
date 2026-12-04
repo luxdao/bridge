@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zap-proto/zip"
-	middleware "github.com/zap-proto/zip/middleware"
+	"zap-proto.io/zip"
+	middleware "zap-proto.io/zip/middleware"
 )
 
 // metricsRig stands up an API and the operator listener /metrics is served

@@ -13,8 +13,8 @@ import (
 	"github.com/luxfi/bridge/internal/mchain"
 	"github.com/luxfi/bridge/internal/tokens"
 	"github.com/luxfi/bridge/internal/txassembler"
-	"github.com/zap-proto/zip"
-	"github.com/zap-proto/zip/middleware"
+	"zap-proto.io/zip"
+	"zap-proto.io/zip/middleware"
 )
 
 func TestConfigureHanzoSaleFromEnv_AndGasPrecheckOnlyRequiresGas(t *testing.T) {

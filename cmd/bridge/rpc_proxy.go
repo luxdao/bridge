@@ -7,7 +7,7 @@ import (
 	"time"
 
 	luxlog "github.com/luxfi/log"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // rpc_proxy.go — same-origin JSON-RPC reverse proxy for the embedded SPA.

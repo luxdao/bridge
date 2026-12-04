@@ -15,7 +15,7 @@ import (
 	"github.com/luxfi/bridge/internal/depositcheck"
 	"github.com/luxfi/bridge/internal/mchain"
 	"github.com/luxfi/bridge/internal/txassembler"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // API serves the bridge HTTP surface. Read paths (networks, tokens,
@@ -182,51 +182,51 @@ func (a *API) nativeSwapsEnabled() bool {
 // swap mutators, /metrics, and the deposit poll — is on RegisterAdmin, for a
 // listener the edge does not route.
 func (a *API) Register(app *zip.App) {
-	app.Get("/v1/bridge/networks", a.networks)
-	app.Get("/v1/bridge/tokens", a.tokens)
-	app.Get("/v1/bridge/exchanges", a.exchanges)
-	app.Get("/v1/bridge/limits", a.limits)
-	app.Get("/v1/bridge/profile", a.profileGET)
+	app.Raw("GET", "/v1/bridge/networks", a.networks)
+	app.Raw("GET", "/v1/bridge/tokens", a.tokens)
+	app.Raw("GET", "/v1/bridge/exchanges", a.exchanges)
+	app.Raw("GET", "/v1/bridge/limits", a.limits)
+	app.Raw("GET", "/v1/bridge/profile", a.profileGET)
 
 	// /api/* read-side aliases — the embedded SPA's useNetworks /
 	// useAssets / useExchanges all hit /api/<x>, mirroring the
 	// legacy app/server route layout. The /v1/bridge/<x> routes
 	// above remain for external consumers (ingress + docs).
-	app.Get("/api/networks", a.networks)
-	app.Get("/api/tokens", a.tokens)
-	app.Get("/api/exchanges", a.exchanges)
-	app.Get("/api/limits", a.limits)
+	app.Raw("GET", "/api/networks", a.networks)
+	app.Raw("GET", "/api/tokens", a.tokens)
+	app.Raw("GET", "/api/exchanges", a.exchanges)
+	app.Raw("GET", "/api/limits", a.limits)
 
 	// JSON-RPC surface for bridge_getProfile (and future bridge_* methods).
-	app.Post("/v1/bridge/rpc", a.rpc)
+	app.Raw("POST", "/v1/bridge/rpc", a.rpc)
 
 	proxied := a.proxied()
 	if a.nativeSwapsEnabled() {
-		app.Get("/v1/bridge/quote", a.quoteNative)
-		app.Post("/v1/bridge/swaps", a.swapsCreateNative)
-		app.Get("/v1/bridge/swaps/:id", a.swapsGetNative)
+		app.Raw("GET", "/v1/bridge/quote", a.quoteNative)
+		app.Raw("POST", "/v1/bridge/swaps", a.swapsCreateNative)
+		app.Raw("GET", "/v1/bridge/swaps/:id", a.swapsGetNative)
 
-		app.Get("/api/quote", a.quoteNative)
-		app.Post("/api/swaps", a.swapsCreateNative)
-		app.Get("/api/swaps/:id", a.swapsGetNative)
+		app.Raw("GET", "/api/quote", a.quoteNative)
+		app.Raw("POST", "/api/swaps", a.swapsCreateNative)
+		app.Raw("GET", "/api/swaps/:id", a.swapsGetNative)
 	} else {
-		app.All("/v1/bridge/quote", proxied)
-		app.Post("/v1/bridge/swaps", proxied)
+		app.Raw(zip.MethodAll, "/v1/bridge/quote", proxied)
+		app.Raw("POST", "/v1/bridge/swaps", proxied)
 
-		app.All("/api/quote", proxied)
-		app.Post("/api/swaps", proxied)
-		app.All("/api/swaps/mpcsign/+", absent)
+		app.Raw(zip.MethodAll, "/api/quote", proxied)
+		app.Raw("POST", "/api/swaps", proxied)
+		app.Raw(zip.MethodAll, "/api/swaps/mpcsign/+", absent)
 
-		app.All("/api/swaps/+", proxied)
+		app.Raw(zip.MethodAll, "/api/swaps/+", proxied)
 	}
 	if a.bchain != nil {
-		app.Get("/v1/bridge/info", a.infoNative)
+		app.Raw("GET", "/v1/bridge/info", a.infoNative)
 	}
 
 	// Always proxied — rate / settings / explorer have no native impl yet.
-	app.All("/v1/bridge/rate", proxied)
-	app.All("/v1/bridge/settings", proxied)
-	app.All("/v1/bridge/explorer/*", proxied)
+	app.Raw(zip.MethodAll, "/v1/bridge/rate", proxied)
+	app.Raw(zip.MethodAll, "/v1/bridge/settings", proxied)
+	app.Raw(zip.MethodAll, "/v1/bridge/explorer/*", proxied)
 }
 
 func absent(c *zip.Ctx) error {
@@ -235,24 +235,24 @@ func absent(c *zip.Ctx) error {
 
 func (a *API) RegisterAdmin(app *zip.App) {
 	// Prometheus metrics including bridge_classical_compat_total.
-	app.Get("/metrics", a.metrics)
+	app.Raw("GET", "/metrics", a.metrics)
 
 	if a.nativeSwapsEnabled() {
-		app.Get("/v1/bridge/swaps", a.swapsListNative)
-		app.Get("/api/swaps", a.swapsListNative)
+		app.Raw("GET", "/v1/bridge/swaps", a.swapsListNative)
+		app.Raw("GET", "/api/swaps", a.swapsListNative)
 
 		if a.adminRoutes {
-			app.Post("/admin/swaps/:id/reset", a.swapsResetNative)
-			app.Post("/admin/swaps/:id/inject-raw-tx", a.swapsInjectRawTxNative)
+			app.Raw("POST", "/admin/swaps/:id/reset", a.swapsResetNative)
+			app.Raw("POST", "/admin/swaps/:id/inject-raw-tx", a.swapsInjectRawTxNative)
 		}
 	} else {
-		app.Get("/api/swaps", a.proxied())
+		app.Raw("GET", "/api/swaps", a.proxied())
 	}
 
-	app.All("/api/swaps/mpcsign/+", a.proxied())
+	app.Raw(zip.MethodAll, "/api/swaps/mpcsign/+", a.proxied())
 
 	if a.depcheck != nil {
-		app.Post("/v1/bridge/check-deposit", a.checkDepositNative)
+		app.Raw("POST", "/v1/bridge/check-deposit", a.checkDepositNative)
 	}
 }
 

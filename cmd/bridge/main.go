@@ -26,7 +26,7 @@
 //	/v1/bridge/check-deposit                ops diagnostic (source-chain RPC poll)
 //	/v1/bridge/rate, /settings, /explorer/* legacy reverse-proxy (when --backend is set)
 //
-// HTTP framework: github.com/zap-proto/zip (Sinatra-style on Fiber v3 /
+// HTTP framework: zap-proto.io/zip (Sinatra-style on Fiber v3 /
 // fasthttp). Logging: github.com/luxfi/log. This is the canonical Hanzo
 // Go stack; do NOT introduce stdlib net/http handlers, slog, or zap on
 // new paths — use zip.Ctx + luxlog throughout.
@@ -46,8 +46,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zap-proto/zip"
-	"github.com/zap-proto/zip/middleware"
+	"zap-proto.io/zip"
+	"zap-proto.io/zip/middleware"
 
 	"github.com/luxfi/bridge"
 	"github.com/luxfi/bridge/internal/bchain"
@@ -1058,7 +1058,7 @@ func main() {
 	app.Use(middleware.Recover(), middleware.RequestID())
 
 	// Health endpoint stays at the root (matches the legacy probe path).
-	app.Get("/health", func(c *zip.Ctx) error {
+	app.Raw("GET", "/health", func(c *zip.Ctx) error {
 		body := map[string]any{
 			"status":                  "ok",
 			"version":                 version,
@@ -1128,7 +1128,7 @@ func main() {
 	// `app.Mount("/", frontend)` because Mount expands to `//*`
 	// (prefix+"/*"), which Fiber refuses to match against single-
 	// segment paths like /envs.js.
-	app.All("/*", zip.AdaptNetHTTP(frontend))
+	app.Raw(zip.MethodAll, "/*", zip.AdaptNetHTTP(frontend))
 
 	errCh := make(chan error, 2)
 	go func() {

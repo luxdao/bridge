@@ -25,9 +25,9 @@ import (
 	"github.com/luxfi/bridge/internal/bchain"
 	"github.com/luxfi/bridge/internal/depositcheck"
 	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/zap-proto/fiber/v3"
-	"github.com/zap-proto/zip"
-	"github.com/zap-proto/zip/middleware"
+	"zap-proto.io/fiber/v3"
+	"zap-proto.io/zip"
+	"zap-proto.io/zip/middleware"
 )
 
 // =============================================================================
@@ -56,7 +56,7 @@ func listeners(api *API) (public, admin *zip.App) {
 	public = zip.New(zip.Config{AppName: "lux-bridge-test", DisableStartupMessage: true})
 	public.Use(middleware.Recover(), middleware.RequestID())
 	api.Register(public)
-	public.All("/*", func(c *zip.Ctx) error {
+	public.Raw(zip.MethodAll, "/*", func(c *zip.Ctx) error {
 		return c.String(http.StatusOK, "<!doctype html><title>spa</title>")
 	})
 	admin = zip.New(zip.Config{AppName: "lux-bridge-test-admin", DisableStartupMessage: true})
