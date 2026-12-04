@@ -1,4 +1,4 @@
-import { type Network } from '@luxfi/core'
+import { type Network } from '@luxdao/core'
 
 export default [
   {

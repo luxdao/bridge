@@ -49,7 +49,7 @@ vi.mock("@google-cloud/kms", () => ({
   KeyManagementServiceClient: mocks.KeyManagementServiceClient,
 }))
 
-vi.mock("@luxfi/utila", () => ({
+vi.mock("@luxdao/utila", () => ({
   createGrpcClient: mocks.createGrpcClient,
   serviceAccountAuthStrategy: mocks.serviceAccountAuthStrategy,
 }))

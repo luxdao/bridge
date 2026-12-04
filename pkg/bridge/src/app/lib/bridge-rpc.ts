@@ -4,7 +4,7 @@
 // bridge-api.lux.network, this talks straight to the Lux node's BridgeVM
 // JSON-RPC interface at `${nodeUrl}/v1/chain/B/rpc`. MPC signing rounds run
 // through the matching ThresholdVM interface (`/v1/chain/T/rpc`), handled by
-// `@luxfi/threshold` (see lib/mpc-session.ts).
+// `@luxdao/threshold` (see lib/mpc-session.ts).
 //
 // This file is a focused port of the original 1227-line client at
 // `origin/swarm/phase1.5-inline-ui:app/bridge/src/lib/BridgeRPCClient.ts`

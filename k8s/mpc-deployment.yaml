@@ -160,7 +160,7 @@ spec:
           mountPath: /keys
       containers:
       - name: mpc
-        image: ghcr.io/luxfi/mpc:latest
+        image: oci.hanzo.ai/luxdao/mpc:latest
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -281,7 +281,7 @@ spec:
     spec:
       containers:
       - name: bridge
-        image: ghcr.io/luxfi/bridge-server:latest
+        image: oci.hanzo.ai/luxdao/bridge-server:latest
         ports:
         - containerPort: 3000
           name: http
@@ -376,7 +376,7 @@ spec:
     spec:
       containers:
       - name: ui
-        image: ghcr.io/luxfi/bridge-ui:latest
+        image: oci.hanzo.ai/luxdao/bridge-ui:latest
         ports:
         - containerPort: 80
           name: http
@@ -842,7 +842,7 @@ spec:
     spec:
       containers:
       - name: opnet-watcher
-        image: ghcr.io/luxfi/opnet-watcher:latest
+        image: oci.hanzo.ai/luxdao/opnet-watcher:latest
         args: ["--config", "/config/config.yaml"]
         ports:
         - containerPort: 8080

@@ -7,10 +7,10 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/luxfi/bridge/internal/bchain"
-	"github.com/luxfi/bridge/internal/depositcheck"
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/xrpl"
+	"lux.network/bridge/internal/bchain"
+	"lux.network/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/xrpl"
 	"github.com/zap-proto/zip"
 )
 

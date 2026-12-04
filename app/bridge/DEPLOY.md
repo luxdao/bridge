@@ -6,21 +6,21 @@ and rolling back if needed.
 
 This document assumes you have:
 
-- write access to `ghcr.io/luxfi/*`
+- write access to `oci.hanzo.ai/luxdao/*`
 - kubectl context targeting the production cluster (k8s manifests live in
-  `github.com/luxfi/universe`)
+  `lux.network/universe`)
 - docker installed locally if pushing manually (CI handles this otherwise)
 
 ## 1. What gets deployed
 
 | Artifact | Source | Image |
 |---|---|---|
-| Vite SPA + nginx | `app/bridge/Dockerfile` | `ghcr.io/luxfi/bridge-ui:<tag>` |
+| Vite SPA + nginx | `app/bridge/Dockerfile` | `oci.hanzo.ai/luxdao/bridge-ui:<tag>` |
 
 The image is a multi-stage build:
 
 1. `node:22-alpine` builds the SPA via `pnpm -C app/bridge build` from a
-   full workspace checkout (so `@luxfi/bridge` resolves to the sibling
+   full workspace checkout (so `@luxdao/bridge` resolves to the sibling
    `pkg/bridge/` package).
 2. `nginx:alpine` serves the `dist/` static bundle on port 80, with a
    container-boot hook (`docker-entrypoint.sh`) that templates
@@ -49,7 +49,7 @@ templates into `/__ENV.js` at container boot. The browser reads them from
 | `BRIDGE_ENV` | ✅ | `mainnet` | Drives chain registry filter (`is_testnet === (env === 'testnet')`). |
 | `BRIDGE_IAM_ORG` | ☐ | `lux` | Lux ID tenant slug. Defaults to `lux`. |
 | `BRIDGE_CLIENT_ID` | ☐ | _(set per tenant)_ | OIDC client id. |
-| `BRIDGE_LOGO_URL` | ☐ | _(data url)_ | Override the brand logo at runtime. Empty falls back to the bundled `@luxfi/logo` data URL. |
+| `BRIDGE_LOGO_URL` | ☐ | _(data url)_ | Override the brand logo at runtime. Empty falls back to the bundled `@luxdao/logo` data URL. |
 | `WC_PROJECT_ID` | ☐ | _(WalletConnect project)_ | Without this, WalletConnect connector is omitted (no 403 spam on the Reown API). |
 | `BRIDGE_WALLET_DEFAULT_CHAIN` | ☐ | `1` | Numeric EVM chainId the wallet defaults to on connect. |
 | `BRIDGE_WALLET_SUPPORTED_CHAINS` | ☐ | `1,42161,8453,137,10` | Comma-separated EVM allow-list. |
@@ -71,7 +71,7 @@ without. Everything else has a sane default.
 
 ### Option A — let CI build it (preferred)
 
-`.github/workflows/docker.yml` builds + pushes `ghcr.io/luxfi/bridge-ui` on:
+`.github/workflows/docker.yml` builds + pushes `oci.hanzo.ai/luxdao/bridge-ui` on:
 
 - push to `main`, `dev`, `test` branches
 - tag push matching `v*`
@@ -82,7 +82,7 @@ Trigger paths:
 - **Merge to main:** open a PR from your feature branch → merge. CI fires on
   the push.
 - **Tag release:** `git tag v1.0.4 && git push origin v1.0.4`. CI also
-  fires the `notify-universe` job which pings `luxfi/universe` via repo
+  fires the `notify-universe` job which pings `lux.network/universe` via repo
   dispatch (`image-published` event) so its rollout pipeline knows there's
   a new image.
 - **Manual:** GitHub → Actions → "Docker" → "Run workflow" → pick branch.
@@ -98,7 +98,7 @@ docker build -f app/bridge/Dockerfile -t bridge-ui:local .
 ```
 
 Build context is the repo root (the pnpm workspace needs it for the
-`@luxfi/bridge` workspace dep to resolve). Build takes ~80–90 s on a
+`@luxdao/bridge` workspace dep to resolve). Build takes ~80–90 s on a
 warm-cache CI runner, ~2–3 min cold.
 
 **Image stats (verified 2026-05-22):**
@@ -165,12 +165,12 @@ SHA=$(git rev-parse --short HEAD)
 TAG="whispers-bridgev2-${SHA}"
 
 # Tag + push
-docker tag bridge-ui:local "ghcr.io/luxfi/bridge-ui:${TAG}"
-docker push "ghcr.io/luxfi/bridge-ui:${TAG}"
+docker tag bridge-ui:local "oci.hanzo.ai/luxdao/bridge-ui:${TAG}"
+docker push "oci.hanzo.ai/luxdao/bridge-ui:${TAG}"
 
 # (Optional) also push :latest if you're confident
-docker tag bridge-ui:local ghcr.io/luxfi/bridge-ui:latest
-docker push ghcr.io/luxfi/bridge-ui:latest
+docker tag bridge-ui:local oci.hanzo.ai/luxdao/bridge-ui:latest
+docker push oci.hanzo.ai/luxdao/bridge-ui:latest
 
 # Drop the credential from local docker config
 docker logout ghcr.io
@@ -180,31 +180,31 @@ Verify the tag landed:
 
 ```bash
 # From any host (requires ghcr read auth for private orgs)
-docker manifest inspect "ghcr.io/luxfi/bridge-ui:${TAG}"
+docker manifest inspect "oci.hanzo.ai/luxdao/bridge-ui:${TAG}"
 
 # Or via the GH API
-gh api "orgs/luxfi/packages/container/bridge-ui/versions" | jq '.[0:5]'
+gh api "orgs/lux.network/packages/container/bridge-ui/versions" | jq '.[0:5]'
 ```
 
 ## 5. Roll out to Kubernetes
 
-The k8s manifests for `bridge-ui` live in `github.com/luxfi/universe`, not
+The k8s manifests for `bridge-ui` live in `lux.network/universe`, not
 this repo. The deploy is one of:
 
 ### CI-driven (after CI push)
 
 The `notify-universe` job in `.github/workflows/docker.yml` fires a
-`repository_dispatch` event of type `image-published` to `luxfi/universe`
+`repository_dispatch` event of type `image-published` to `lux.network/universe`
 on tag push. Its receiving workflow updates the image tag in the
 `bridge-ui` Deployment manifest and applies it.
 
 ```bash
-# In luxfi/universe, the relevant manifest is roughly:
+# In lux.network/universe, the relevant manifest is roughly:
 #   apps/bridge-ui/deployment.yaml
 #
 # Updated automatically by the dispatch handler. Confirm with:
 kubectl --context prod get deployment bridge-ui -o jsonpath='{.spec.template.spec.containers[0].image}'
-# Should print: ghcr.io/luxfi/bridge-ui:<tag>
+# Should print: oci.hanzo.ai/luxdao/bridge-ui:<tag>
 ```
 
 ### Manual `kubectl set image` (when bypassing the dispatch)
@@ -215,7 +215,7 @@ kubectl config use-context prod
 
 # Apply the new image
 kubectl set image deployment/bridge-ui \
-  bridge-ui="ghcr.io/luxfi/bridge-ui:${TAG}" \
+  bridge-ui="oci.hanzo.ai/luxdao/bridge-ui:${TAG}" \
   -n bridge
 
 # Watch the rollout
@@ -299,7 +299,7 @@ If `rollout undo` lands on something stale:
 
 ```bash
 kubectl set image deployment/bridge-ui \
-  bridge-ui="ghcr.io/luxfi/bridge-ui:<known-good-tag>" \
+  bridge-ui="oci.hanzo.ai/luxdao/bridge-ui:<known-good-tag>" \
   -n bridge
 ```
 

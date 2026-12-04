@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/luxfi/bridge/opnet-watcher/plugins"
+	"lux.network/bridge/opnet-watcher/plugins"
 )
 
 // Watcher orchestrates the plugin -> signer -> relay pipeline.

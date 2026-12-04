@@ -1,6 +1,6 @@
 # Example bridge config. Mount at /etc/bridge/networks.yaml.
 # Adding networks here is enough — no DB migration, no code change.
-# Schema: github.com/luxfi/bridge/cmd/bridge/config.go::Config
+# Schema: lux.network/bridge/cmd/bridge/config.go::Config
 brand:
   name: Lux Bridge
   title: Lux Bridge

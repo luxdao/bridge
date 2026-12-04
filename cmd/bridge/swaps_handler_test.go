@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/bchain"
-	"github.com/luxfi/bridge/internal/depositcheck"
-	"github.com/luxfi/bridge/internal/mchain"
+	"lux.network/bridge/internal/bchain"
+	"lux.network/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/mchain"
 	"github.com/zap-proto/fiber/v3"
 	"github.com/zap-proto/zip"
 	"github.com/zap-proto/zip/middleware"

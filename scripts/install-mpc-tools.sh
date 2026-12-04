@@ -14,7 +14,7 @@ fi
 echo "✅ Go is installed: $(go version)"
 echo ""
 
-MPC_MODULE="github.com/luxfi/mpc"
+MPC_MODULE="lux.network/mpc"
 MPC_VERSION="${MPC_VERSION:-latest}"
 GOBIN_DIR="$(go env GOPATH)/bin"
 mkdir -p "$GOBIN_DIR"

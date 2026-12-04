@@ -1,4 +1,4 @@
-import type { Contracts } from '@luxfi/core'
+import type { Contracts } from '@luxdao/core'
 
 export default {
   96369: {

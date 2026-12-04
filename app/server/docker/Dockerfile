@@ -11,8 +11,8 @@ WORKDIR /app
 # app/server depends on. pnpm resolves `workspace:` ranges against the manifests
 # present in the tree, so a missing one is not a slow fallback to the registry —
 # it is a hard failure:
-#   ERR_PNPM_WORKSPACE_PKG_NOT_FOUND  In app/server: "@luxfi/utila@workspace:^"
-#   is in the dependencies but no package named "@luxfi/utila" is present
+#   ERR_PNPM_WORKSPACE_PKG_NOT_FOUND  In app/server: "@luxdao/utila@workspace:^"
+#   is in the dependencies but no package named "@luxdao/utila" is present
 # which is what this image did for every build after app/server took the utila
 # dependency. Keep this list in step with app/server/package.json.
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -45,7 +45,7 @@ COPY --from=deps /app ./
 COPY . .
 
 # Build the workspace deps, then the server. Both resolve to files under their
-# own dist/, which is gitignored — @luxfi/utila's package.json points main at
+# own dist/, which is gitignored — @luxdao/utila's package.json points main at
 # ./dist/index.cjs.js — so an unbuilt dep is a module-not-found at container
 # start rather than at build time. domain/utila.ts and domain/cosigners.ts
 # import it for real (createGrpcClient, serviceAccountAuthStrategy), so it is
@@ -65,7 +65,7 @@ RUN addgroup --system --gid 1001 bridge && \
 # EVERY PATH BELOW MATTERS. pnpm links dependencies with RELATIVE symlinks that
 # count directories from where they sit:
 #   app/server/node_modules/express      -> ../../../node_modules/.pnpm/express@…
-#   app/server/node_modules/@luxfi/core  -> ../../../../pkg/core
+#   app/server/node_modules/@luxdao/core  -> ../../../../pkg/core
 # Flattening app/server/node_modules into /app/node_modules — which this used to
 # do — moves every one of those links two directories too high, so they resolve
 # above the filesystem root and the very first require fails:

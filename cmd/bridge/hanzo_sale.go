@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/luxfi/bridge/internal/tokens"
-	"github.com/luxfi/bridge/internal/txassembler"
-	luxlog "github.com/luxfi/log"
+	"lux.network/bridge/internal/tokens"
+	"lux.network/bridge/internal/txassembler"
+	luxlog "lux.network/log"
 )
 
 // hanzoAISalePriceUSD is the reference sale price ($0.01 / AI = 100 AI per $1).

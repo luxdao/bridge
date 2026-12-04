@@ -13,7 +13,7 @@ import (
 	"github.com/zap-proto/zip"
 	middleware "github.com/zap-proto/zip/middleware"
 
-	"github.com/luxfi/bridge/internal/bchain"
+	"lux.network/bridge/internal/bchain"
 )
 
 // The two /admin/swaps handlers mutate any swap by id and authenticate nobody —

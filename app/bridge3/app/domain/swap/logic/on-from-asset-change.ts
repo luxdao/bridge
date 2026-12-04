@@ -1,6 +1,6 @@
 import { reaction } from 'mobx'
 
-import type { Network, Asset } from '@luxfi/core'
+import type { Network, Asset } from '@luxdao/core'
 import type { SwapState } from '@/domain/types'
 import backend from '@/domain/backend'
 

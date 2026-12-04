@@ -5,7 +5,7 @@
 //   1. Page renders (200 + #bridge-root present + React hydrated)
 //   2. Title matches the configured brand (default: "Lux Bridge")
 //   3. Brand logo SVG is in the DOM (img with data:image/svg+xml src,
-//      as wired by @luxfi/logo's getColorSVG → data URL)
+//      as wired by @luxdao/logo's getColorSVG → data URL)
 //   4. From-chain selector has ≥ 2 options
 //   5. From-asset selector has ≥ 2 options
 //   6. "Connect Wallet" button visible + clickable (no real connect)
@@ -69,7 +69,7 @@ test.describe(`[${TENANT}] bridge smoke`, () => {
     // The root element exists and is populated by mountBridge.
     await expect(page.locator('#bridge-root')).toBeVisible()
 
-    // Brand logo: tenant config inlines an SVG data URL via @luxfi/logo's
+    // Brand logo: tenant config inlines an SVG data URL via @luxdao/logo's
     // getColorSVG. Header.tsx renders it as `<img src={logoUrl} alt={name}>`.
     const logo = page.locator('header img[alt$="Bridge" i]').first()
     await expect(logo).toBeVisible()

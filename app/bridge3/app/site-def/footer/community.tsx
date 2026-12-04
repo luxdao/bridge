@@ -1,5 +1,5 @@
 import type { LinkDef } from '@hanzo/ui/types'
-import { Warpcast } from '@luxfi/menu-icons'
+import { Warpcast } from '@luxdao/menu-icons'
 
 
 import { SocialIcon } from '@/components/icons'
@@ -19,7 +19,7 @@ export default [
   },
   {
     title: 'Lux Discussions',
-    href: 'https://github.com/orgs/luxfi/discussions',
+    href: 'https://github.com/orgs/luxdao/discussions',
     icon: <SocialIcon network='github' size={SOC_ICON_SIZE} />
   },
   {

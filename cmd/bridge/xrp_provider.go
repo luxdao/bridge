@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/luxfi/bridge/internal/broadcast"
-	"github.com/luxfi/bridge/internal/depositcheck"
-	"github.com/luxfi/bridge/internal/txassembler"
-	"github.com/luxfi/bridge/internal/xrpl"
+	"lux.network/bridge/internal/broadcast"
+	"lux.network/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/txassembler"
+	"lux.network/bridge/internal/xrpl"
 )
 
 // xrp_provider.go: rippled-side surface the txassembler.PreSignXRP

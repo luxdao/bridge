@@ -179,7 +179,7 @@ assets:
           contract:
             type: string
             required: true
-            description: "Path relative to @luxfi/standard/contracts/"
+            description: "Path relative to @luxdao/standard/contracts/"
           decimals:
             type: integer
             required: true
@@ -193,7 +193,7 @@ assets:
             type: string
           contract:
             type: string
-            description: "Path relative to @luxfi/standard/contracts/"
+            description: "Path relative to @luxdao/standard/contracts/"
 
 # ============================================================================
 # ADAPTER CONFIGURATION

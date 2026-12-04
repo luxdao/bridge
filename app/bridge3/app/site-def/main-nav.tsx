@@ -64,7 +64,7 @@ import {
   ViewAllCardsAct,
   ViewAllCards,
   Wallet,
-} from '@luxfi/menu-icons'
+} from '@luxdao/menu-icons'
 
 export default [
   {

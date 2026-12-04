@@ -5,11 +5,11 @@
 # Stage 3 (final):    distroless runtime, ~25 MB.
 #
 # Build (from repo root):
-#   docker build -f cmd/bridge/Dockerfile -t ghcr.io/luxfi/bridge:dev .
+#   docker build -f cmd/bridge/Dockerfile -t oci.hanzo.ai/luxdao/bridge:dev .
 
 # ── 1. UI build ───────────────────────────────────────────────────────────
 # Build context: repo root (pnpm workspace). app/bridge depends on
-# @luxfi/bridge via `workspace:*`, so the whole monorepo must be in scope
+# @luxdao/bridge via `workspace:*`, so the whole monorepo must be in scope
 # for pnpm to resolve the sibling package.
 FROM node:20-alpine AS ui-build
 WORKDIR /repo

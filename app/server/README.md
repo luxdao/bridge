@@ -13,7 +13,7 @@
 
     1.	Clone the Repository:
 
-git clone https://github.com/luxfi/bridge.git
+git clone https://github.com/luxdao/bridge.git
 
     2.	Install Dependencies:
 

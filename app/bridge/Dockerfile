@@ -2,7 +2,7 @@
 #
 # bridge.lux.network — Vite SPA.
 #
-# Build context: repo root (pnpm workspace so @luxfi/bridge resolves
+# Build context: repo root (pnpm workspace so @luxdao/bridge resolves
 # to the sibling pkg/bridge package).
 #
 # Runtime config: nginx serves the static bundle and a templated

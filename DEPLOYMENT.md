@@ -14,9 +14,9 @@ family:
 
 | Contract / Family | Source | Role |
 |---|---|---|
-| `BasketRegistry` | `@luxfi/contracts/bridge/v4/BasketRegistry.sol` | Per-basket membership table (USD/BTC/ETH/SOL/TON/XRP/DOT/native). |
-| `BridgeV4` | `@luxfi/contracts/bridge/v4/BridgeV4.sol` | Canonical post-quantum-default bridge entrypoint. Holds `MINTER_ROLE` on every sToken on this chain. |
-| `sLUX`, `sBTC`, `sETH`, `sUSDC` | `@luxfi/contracts/bridge/v4/BridgedSyntheticToken.sol` | Mint-by-bridge ERC20 wrappers — the unit-of-account inside the DeFi stack on this chain. |
+| `BasketRegistry` | `@luxdao/contracts/bridge/v4/BasketRegistry.sol` | Per-basket membership table (USD/BTC/ETH/SOL/TON/XRP/DOT/native). |
+| `BridgeV4` | `@luxdao/contracts/bridge/v4/BridgeV4.sol` | Canonical post-quantum-default bridge entrypoint. Holds `MINTER_ROLE` on every sToken on this chain. |
+| `sLUX`, `sBTC`, `sETH`, `sUSDC` | `@luxdao/contracts/bridge/v4/BridgedSyntheticToken.sol` | Mint-by-bridge ERC20 wrappers — the unit-of-account inside the DeFi stack on this chain. |
 
 The sToken contracts implement `IBridgedToken` (mint/burn) so `BridgeV4` can
 use them as destination assets. Each sToken optionally points at an

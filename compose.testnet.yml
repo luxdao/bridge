@@ -63,7 +63,7 @@ services:
 
   # MPC Nodes - Testnet configuration
   mpc-node-0:
-    image: ghcr.io/luxfi/lux-mpc:latest
+    image: oci.hanzo.ai/luxdao/lux-mpc:latest
     container_name: bridge-mpc-0
     restart: always
     environment:
@@ -97,7 +97,7 @@ services:
       retries: 3
 
   mpc-node-1:
-    image: ghcr.io/luxfi/lux-mpc:latest
+    image: oci.hanzo.ai/luxdao/lux-mpc:latest
     container_name: bridge-mpc-1
     restart: always
     environment:
@@ -131,7 +131,7 @@ services:
       retries: 3
 
   mpc-node-2:
-    image: ghcr.io/luxfi/lux-mpc:latest
+    image: oci.hanzo.ai/luxdao/lux-mpc:latest
     container_name: bridge-mpc-2
     restart: always
     environment:
@@ -166,7 +166,7 @@ services:
 
   # Bridge Server - Testnet
   bridge-server:
-    image: ghcr.io/luxfi/bridge-server:latest
+    image: oci.hanzo.ai/luxdao/bridge-server:latest
     container_name: bridge-server
     restart: always
     environment:
@@ -212,7 +212,7 @@ services:
   # BRIDGE_* env documents what the image was built with; the values
   # become real only when baked at build time (app/bridge/Dockerfile).
   bridge-ui:
-    image: ghcr.io/luxfi/bridge-ui:latest
+    image: oci.hanzo.ai/luxdao/bridge-ui:latest
     container_name: bridge-ui
     restart: always
     environment:
@@ -236,10 +236,10 @@ services:
   # services and the bridge UI/server images can be retired.
   #
   # Build locally before `docker compose up bridge-go`:
-  #   docker build -f cmd/bridge/Dockerfile -t ghcr.io/luxfi/bridge:dev .
+  #   docker build -f cmd/bridge/Dockerfile -t oci.hanzo.ai/luxdao/bridge:dev .
   # Then export BRIDGE_TAG=dev (or pin :latest from CI).
   bridge-go:
-    image: ghcr.io/luxfi/bridge:${BRIDGE_TAG:-latest}
+    image: oci.hanzo.ai/luxdao/bridge:${BRIDGE_TAG:-latest}
     container_name: bridge-go
     restart: always
     ports:
@@ -324,7 +324,7 @@ services:
 
   # Test Explorer
   explorer:
-    image: ghcr.io/luxfi/bridge-explorer:latest
+    image: oci.hanzo.ai/luxdao/bridge-explorer:latest
     container_name: bridge-explorer
     restart: always
     environment:

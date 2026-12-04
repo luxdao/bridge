@@ -13,7 +13,7 @@ import (
 //
 // Drop-in replacements:
 //   - For Fireblocks: a real RESTful Fireblocks client (Task #39).
-//   - For Utila: pending implementation of the @luxfi/utila Connect-RPC
+//   - For Utila: pending implementation of the @luxdao/utila Connect-RPC
 //     transaction-approval flow (TS module currently also a stub).
 //
 // Tests should swap in MockFamilyDispatcher instead of using this — the

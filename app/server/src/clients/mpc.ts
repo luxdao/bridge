@@ -1,6 +1,6 @@
 // Lux MPC daemon (mpcd) HTTP client — native m-chain threshold signer.
 //
-// Mirrors github.com/luxfi/kms/pkg/mpc/client.go in TypeScript. This is
+// Mirrors lux.network/kms/pkg/mpc/client.go in TypeScript. This is
 // THE canonical entry point into Lux m-chain (public MPC, threshold-t
 // signing cluster) for the bridge backend. No per-bridge MPC code lives
 // in the bridge; everything threshold-related routes through mpcd.

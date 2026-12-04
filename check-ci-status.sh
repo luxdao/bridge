@@ -61,8 +61,8 @@ check_artifacts() {
     
     # Check if images exist
     for image in bridge-server bridge-ui; do
-        echo -n "ghcr.io/luxfi/$image: "
-        if gh api "/orgs/luxfi/packages/container/$image" >/dev/null 2>&1; then
+        echo -n "oci.hanzo.ai/luxdao/$image: "
+        if gh api "/orgs/luxdao/packages/container/$image" >/dev/null 2>&1; then
             echo -e "${GREEN}✅ Available${NC}"
         else
             echo -e "${YELLOW}⚠️  Not found (may be private)${NC}"
@@ -76,12 +76,12 @@ check_branch_protection() {
     
     # Check main branch protection
     echo -n "Main branch protection: "
-    if gh api repos/luxfi/bridge/branches/main/protection >/dev/null 2>&1; then
+    if gh api repos/luxdao/bridge/branches/main/protection >/dev/null 2>&1; then
         echo -e "${GREEN}✅ Enabled${NC}"
         
         # Get required checks
         echo -e "\nRequired status checks:"
-        gh api repos/luxfi/bridge/branches/main/protection/required_status_checks 2>/dev/null | \
+        gh api repos/luxdao/bridge/branches/main/protection/required_status_checks 2>/dev/null | \
             jq -r '.contexts[]' | sed 's/^/  - /'
     else
         echo -e "${YELLOW}⚠️  Not enabled${NC}"
@@ -158,7 +158,7 @@ generate_summary() {
     echo "CI/CD Status Summary"
     echo "===================================${NC}"
     
-    echo -e "\n${YELLOW}Repository:${NC} luxfi/bridge"
+    echo -e "\n${YELLOW}Repository:${NC} lux.network/bridge"
     echo -e "${YELLOW}Branch:${NC} $(git branch --show-current)"
     echo -e "${YELLOW}Latest commit:${NC} $(git log -1 --oneline)"
     
@@ -180,8 +180,8 @@ main() {
     echo "Starting CI/CD status check..."
     
     # Check if we're in the right repository
-    if ! git remote get-url origin | grep -q "luxfi/bridge"; then
-        echo -e "${RED}❌ Not in the luxfi/bridge repository${NC}"
+    if ! git remote get-url origin | grep -q "lux.network/bridge"; then
+        echo -e "${RED}❌ Not in the lux.network/bridge repository${NC}"
         exit 1
     fi
     

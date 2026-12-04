@@ -1,4 +1,4 @@
-// Playwright config for the @luxfi/bridge tenant SPA.
+// Playwright config for the @luxdao/bridge tenant SPA.
 //
 // One config, four environments (E2E_ENV=dev|test|main, default `local`).
 //

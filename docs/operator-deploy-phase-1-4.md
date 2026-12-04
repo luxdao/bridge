@@ -4,11 +4,11 @@ This runbook is the operator-side handoff for closing REQUIREMENTS.md §7 row 1.
 
 ## What gets deployed
 
-A single Go binary image (`ghcr.io/luxfi/bridge:<tag>`) that embeds the SPA via `go:embed` and serves both:
+A single Go binary image (`oci.hanzo.ai/luxdao/bridge:<tag>`) that embeds the SPA via `go:embed` and serves both:
 - `/` — Lux Bridge SPA (canonical Vite build, baked into the image)
 - `/v1/bridge/*` — native API (networks / tokens / quote / swaps / MPC dispatch)
 
-Replaces the legacy split of `ghcr.io/luxfi/bridge-server` (Express) + `ghcr.io/luxfi/bridge-ui` (Vite). Same hostnames, same wire contract for the SPA picker — drop-in for downstream consumers.
+Replaces the legacy split of `oci.hanzo.ai/luxdao/bridge-server` (Express) + `oci.hanzo.ai/luxdao/bridge-ui` (Vite). Same hostnames, same wire contract for the SPA picker — drop-in for downstream consumers.
 
 K8s artifact: `k8s/bridge-deployment.yaml` (already in this repo).
 
@@ -20,7 +20,7 @@ K8s artifact: `k8s/bridge-deployment.yaml` (already in this repo).
 | Namespace `lux-bridge` exists | `kubectl get ns lux-bridge` (create with `kubectl apply -f k8s/mpc-deployment.yaml` first — it creates the namespace + the StatefulSet the bridge talks to) |
 | `cert-manager` installed with `letsencrypt-prod` ClusterIssuer | `kubectl get clusterissuer letsencrypt-prod` |
 | Ingress controller with `ingressClassName: ingress` | `kubectl get ingressclass ingress` |
-| Image `ghcr.io/luxfi/bridge:latest` exists | `docker manifest inspect ghcr.io/luxfi/bridge:latest` (CI `docker.yml` builds + pushes on tag) |
+| Image `oci.hanzo.ai/luxdao/bridge:latest` exists | `docker manifest inspect oci.hanzo.ai/luxdao/bridge:latest` (CI `docker.yml` builds + pushes on tag) |
 | DNS control for `bridge.lux.network` + `bridge-api.lux.network` | Confirm with the team that owns the Lux zone |
 
 ## Step 1 — Populate `bridge-secrets`
@@ -91,7 +91,7 @@ Expected log lines on a healthy startup:
 Failure modes:
 - `mpc keygen unreachable` → `bridge-secrets.mpc-api-token` wrong, or the `mpc-api-svc.lux-bridge.svc:8081` service isn't routable from the bridge pod. Check `kubectl -n lux-bridge get svc mpc-api-svc`.
 - `swap store open: zapdb: cannot lock` → PVC stuck on an old pod's lock. `kubectl -n lux-bridge delete pod -l app=lux-bridge` and let `Recreate` strategy spin a fresh pod once the PV releases.
-- Image pull error → CI hasn't pushed `:latest` yet, or the cluster's `ghcr.io` pull secret is missing. Switch to a known-good tag explicitly: `kubectl -n lux-bridge set image deployment/lux-bridge bridge=ghcr.io/luxfi/bridge:v1.2.3`.
+- Image pull error → CI hasn't pushed `:latest` yet, or the cluster's `ghcr.io` pull secret is missing. Switch to a known-good tag explicitly: `kubectl -n lux-bridge set image deployment/lux-bridge bridge=oci.hanzo.ai/luxdao/bridge:v1.2.3`.
 
 ## Step 3 — Verify ingress + TLS
 
@@ -120,7 +120,7 @@ bridge-api.lux.network    A <LB_IP>
 
 If the existing `bridge.lux.network` already points at the legacy `bridge-server` + `bridge-ui` stack, this is the cutover moment — clients will start hitting the Go binary as soon as DNS propagates (TTL-dependent). Pre-stage by lowering the TTL on the old record 24h in advance.
 
-For a cautious cutover, leave the legacy `bridge-server` and `bridge-ui` deployments running alongside for ~1 week of soak. After confirming the Go binary handles real traffic without regressions, delete the legacy Deployments + Services + Ingress and the legacy `ghcr.io/luxfi/bridge-ui` + `ghcr.io/luxfi/bridge/server` images.
+For a cautious cutover, leave the legacy `bridge-server` and `bridge-ui` deployments running alongside for ~1 week of soak. After confirming the Go binary handles real traffic without regressions, delete the legacy Deployments + Services + Ingress and the legacy `oci.hanzo.ai/luxdao/bridge-ui` + `oci.hanzo.ai/luxdao/bridge/server` images.
 
 ## Step 5 — Post-deploy verification
 

@@ -4,15 +4,15 @@
 // block and API host at mount time. This file is the only place where
 // Lux-specific text/logos/colors live in the build.
 //
-// Source of truth for the Lux brand block: @luxfi/brand
-// (https://github.com/luxfi/brand). Every Lux value is read from the
+// Source of truth for the Lux brand block: @luxdao/brand
+// (https://github.com/luxdao/brand). Every Lux value is read from the
 // package's brand.json so a brand bump in the package propagates here
 // on the next install — no string copies, no drift. The JSON subpath
-// is used because the npm-published @luxfi/brand@1.0.0 omits its .d.ts
+// is used because the npm-published @luxdao/brand@1.0.0 omits its .d.ts
 // shipping artefact; brand.json is included and TypeScript infers full
 // literal types from it under `resolveJsonModule`.
 //
-// Logo source of truth: @luxfi/logo (https://github.com/luxfi/logo).
+// Logo source of truth: @luxdao/logo (https://github.com/luxdao/logo).
 // The canonical SVG generator is inlined as a data URL so the build
 // artifact has zero external dependencies for the brand mark.
 //
@@ -23,16 +23,16 @@
 //   2. import.meta.env  — build-time Vite fallback, used in dev and as
 //                         a safety net if the serving image fails to
 //                         template /__ENV.js.
-//   3. @luxfi/brand defaults — final fallback to the canonical Lux brand
+//   3. @luxdao/brand defaults — final fallback to the canonical Lux brand
 //                              package's brand.json values.
 
 import type {
   BridgeConfig,
   BridgeMPCConfig,
   BridgeWalletConfig,
-} from '@luxfi/bridge'
-import luxBrandJson from '@luxfi/brand/brand.json'
-import { getColorSVG } from '@luxfi/logo'
+} from '@luxdao/bridge'
+import luxBrandJson from '@luxdao/brand/brand.json'
+import { getColorSVG } from '@luxdao/logo'
 
 declare global {
   interface Window {
@@ -66,7 +66,7 @@ const env = (key: string, fallback?: string): string | undefined => {
 const luxLogoDataUrl = `data:image/svg+xml;utf8,${encodeURIComponent(getColorSVG())}`
 
 // Brand display name — tenant override (BRIDGE_BRAND_NAME) wins, else
-// "<shortName> Bridge" from @luxfi/brand.
+// "<shortName> Bridge" from @luxdao/brand.
 const brandName = env('BRIDGE_BRAND_NAME') || `${shortName ?? 'Lux'} Bridge`
 // Meta description — tenant override (BRIDGE_DESCRIPTION) wins, else derived
 // from the network name (brandName minus a trailing "Bridge"). Deriving from
@@ -197,7 +197,7 @@ export const bridgeConfig: BridgeConfig = {
   brand: {
     // Every brand field is runtime-overridable via window.__ENV so a single
     // build serves any tenant (the serving container — or the Go single-binary
-    // image's /__ENV.js — templates these from its tenant config). @luxfi/brand
+    // image's /__ENV.js — templates these from its tenant config). @luxdao/brand
     // stays the fallback, so the Lux tenant is unchanged when no override is set.
     name: brandName,
     description: brandDescription,
@@ -209,7 +209,7 @@ export const bridgeConfig: BridgeConfig = {
     // accent — wiring it to --brand-secondary breaks hover-color on the
     // opposite-theme surface. Fall back to the SDK's compiled default
     // (`var(--brand-secondary, #7a9ff5)` in pkg/bridge/src/app/styles/theme.css)
-    // until @luxfi/brand exposes a real brand-accent field.
+    // until @luxdao/brand exposes a real brand-accent field.
     supportEmail: env('BRIDGE_SUPPORT_EMAIL') || supportEmail || 'support@lux.network',
     docsUrl: env('BRIDGE_DOCS_URL') || fallbackDocsUrl,
   },

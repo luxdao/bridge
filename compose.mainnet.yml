@@ -68,7 +68,7 @@ services:
 
   # MPC Nodes - Distributed across different availability zones
   mpc-node-0:
-    image: ghcr.io/luxfi/lux-mpc:latest
+    image: oci.hanzo.ai/luxdao/lux-mpc:latest
     container_name: bridge-mpc-0
     restart: always
     environment:
@@ -113,7 +113,7 @@ services:
           memory: 2G
 
   mpc-node-1:
-    image: ghcr.io/luxfi/lux-mpc:latest
+    image: oci.hanzo.ai/luxdao/lux-mpc:latest
     container_name: bridge-mpc-1
     restart: always
     environment:
@@ -158,7 +158,7 @@ services:
           memory: 2G
 
   mpc-node-2:
-    image: ghcr.io/luxfi/lux-mpc:latest
+    image: oci.hanzo.ai/luxdao/lux-mpc:latest
     container_name: bridge-mpc-2
     restart: always
     environment:
@@ -204,7 +204,7 @@ services:
 
   # Bridge Server with HA
   bridge-server:
-    image: ghcr.io/luxfi/bridge-server:latest
+    image: oci.hanzo.ai/luxdao/bridge-server:latest
     container_name: bridge-server
     restart: always
     environment:
@@ -260,7 +260,7 @@ services:
   # BRIDGE_* env documents what the image was built with; the values
   # become real only when baked at build time (app/bridge/Dockerfile).
   bridge-ui:
-    image: ghcr.io/luxfi/bridge-ui:latest
+    image: oci.hanzo.ai/luxdao/bridge-ui:latest
     container_name: bridge-ui
     restart: always
     environment:
@@ -289,7 +289,7 @@ services:
   # mainnet chain set (networks.mainnet.yaml mirrors the k8s ConfigMap).
   #
   # Build locally before `docker compose up bridge-go`:
-  #   docker build -f cmd/bridge/Dockerfile -t ghcr.io/luxfi/bridge:dev .
+  #   docker build -f cmd/bridge/Dockerfile -t oci.hanzo.ai/luxdao/bridge:dev .
   # Then export BRIDGE_TAG=dev. For production, pin to a released tag
   # (e.g. BRIDGE_TAG=v1.2.3) rather than :latest so a registry retag
   # can't roll the running stack out from under you.
@@ -299,7 +299,7 @@ services:
   # DNS at bridge.lux.network repoints to this service and the legacy
   # bridge-server + bridge-ui can be retired.
   bridge-go:
-    image: ghcr.io/luxfi/bridge:${BRIDGE_TAG:-latest}
+    image: oci.hanzo.ai/luxdao/bridge:${BRIDGE_TAG:-latest}
     container_name: bridge-go
     restart: always
     ports:
@@ -408,7 +408,7 @@ services:
 
   # Backup Service
   backup:
-    image: ghcr.io/luxfi/bridge-backup:latest
+    image: oci.hanzo.ai/luxdao/bridge-backup:latest
     container_name: bridge-backup
     restart: always
     environment:

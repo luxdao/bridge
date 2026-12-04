@@ -19,7 +19,7 @@
 //   ✅ Dispatch entrypoint compiles + flows through validation.
 //   ⏳ KMS reads are stubbed — needs the KMS client wire-up (env `KMS_URL`,
 //      `KMS_TOKEN` + path conventions agreed with KMS team).
-//   ⏳ Utila cosign uses `@luxfi/utila` Connect-RPC client — needs the
+//   ⏳ Utila cosign uses `@luxdao/utila` Connect-RPC client — needs the
 //      transaction-approval flow specifically (different from the existing
 //      Utila *primary signer* mode in domain/utila.ts).
 //   ⏳ Fireblocks cosign needs `fireblocks-sdk` added to package.json:
@@ -39,7 +39,7 @@ import {
 import {
   createGrpcClient,
   serviceAccountAuthStrategy,
-} from "@luxfi/utila"
+} from "@luxdao/utila"
 
 import { KeyManagementServiceClient } from "@google-cloud/kms"
 import {
@@ -560,7 +560,7 @@ async function runOne(
 }
 
 // ────────────────────────────────────────────────────────────────────────
-//  Utila cosign — uses @luxfi/utila Connect-RPC client
+//  Utila cosign — uses @luxdao/utila Connect-RPC client
 // ────────────────────────────────────────────────────────────────────────
 
 /**
@@ -1511,7 +1511,7 @@ function mapVaultError(status: number, body: string): CloudSignerError {
 // — only f-chain (with its FHE secret key shares) could have produced it
 // for this specific txHash. PQ-safe by construction (lattice-based RLWE).
 //
-// The f-chain daemon is `cmd/fhed` in github.com/luxfi/fhe. HTTP surface
+// The f-chain daemon is `cmd/fhed` in lux.network/fhe. HTTP surface
 // from main.go:
 //   POST /v1/fhe/encrypt    { plaintext_hex, scheme? } → { ciphertext_hex, session_id }
 //   GET  /v1/fhe/health     liveness probe

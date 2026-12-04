@@ -11,7 +11,7 @@
 #
 # To enable native m-chain (threshold MPC) at boot, run the canonical
 # Lux MPC daemon out-of-band:
-#   make install-mpc           # go install github.com/luxfi/mpc/cmd/mpcd
+#   make install-mpc           # go install lux.network/mpc/cmd/mpcd
 #   make start-mpc-nodes       # 3-node local cluster
 #   export BRIDGE_MPC_URL=http://localhost:6000
 #
@@ -86,11 +86,11 @@ services:
   # mpcd (the canonical Lux threshold-MPC daemon) and the KMS service
   # are NOT in this compose. Run them out-of-band:
   #
-  #   # mpcd — github.com/luxfi/mpc
+  #   # mpcd — lux.network/mpc
   #   make install-mpc
   #   make start-mpc-nodes        # 3-node local cluster on :6000-6002
   #
-  #   # KMS — github.com/luxfi/kms
+  #   # KMS — lux.network/kms
   #   cd ~/work/lux/kms && make dev
   #
   # Then point the bridge backend at them:

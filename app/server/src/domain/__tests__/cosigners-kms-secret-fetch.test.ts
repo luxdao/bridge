@@ -26,7 +26,7 @@ vi.mock("@azure/keyvault-keys", () => ({
 vi.mock("@azure/identity", () => ({
   DefaultAzureCredential: vi.fn(),
 }))
-vi.mock("@luxfi/utila", () => ({
+vi.mock("@luxdao/utila", () => ({
   createGrpcClient: vi.fn(),
   serviceAccountAuthStrategy: vi.fn(),
 }))

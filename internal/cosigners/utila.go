@@ -8,7 +8,7 @@ import (
 
 // utila.go — Utila Connect-RPC cosigner family (scaffold).
 //
-// This file is the integration scaffold for the @luxfi/utila client.
+// This file is the integration scaffold for the @luxdao/utila client.
 // The real implementation is NOT yet ported — every UtilaIntent today
 // gets a `StatusFailed` result with a clear "not yet implemented"
 // reason. The structure mirrors FireblocksRESTFamily so a future port
@@ -37,7 +37,7 @@ import (
 // equivalent to this file).
 
 // UtilaConnectRPCFamily implements FamilyDispatcher with — once the
-// real @luxfi/utila client lands — the real Connect-RPC transaction-
+// real @luxdao/utila client lands — the real Connect-RPC transaction-
 // approval flow on the Utila side. The Fireblocks side delegates to
 // FireblocksDelegate (default StubFamilyDispatcher) so an operator
 // who only wants real Utila doesn't accidentally force real Fireblocks.
@@ -75,7 +75,7 @@ type UtilaConnectRPCFamily struct {
 //
 // TODO(utila-port): Replace this body with the real flow:
 //
-//  1. Build a per-tenant @luxfi/utila Connect-RPC client using
+//  1. Build a per-tenant @luxdao/utila Connect-RPC client using
 //     serviceAccountAuthStrategy:
 //
 //     - email:      derive from intent.ClientID per the Utila docs

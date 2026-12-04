@@ -1,6 +1,6 @@
 // MPC threshold session helper.
 //
-// Bridges the bridge UI to the `@luxfi/threshold` SDK so the `signing` phase
+// Bridges the bridge UI to the `@luxdao/threshold` SDK so the `signing` phase
 // of a transfer can surface real progress to the user instead of a setTimeout
 // placeholder.
 //
@@ -15,12 +15,12 @@
 //     variants (`pulsar`, `corona`, `magnetar`) plug in via the same RPC
 //     surface — the SDK is protocol-agnostic.
 
-import { ThresholdClient } from '@luxfi/threshold'
+import { ThresholdClient } from '@luxdao/threshold'
 import type {
   Protocol,
   SignResponse,
   SignatureResponse,
-} from '@luxfi/threshold'
+} from '@luxdao/threshold'
 
 import type { BridgeMPCConfig } from '../../types'
 

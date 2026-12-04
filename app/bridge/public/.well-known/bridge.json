@@ -4,7 +4,7 @@
   "title": "Lux Bridge",
   "domain": "bridge.lux.network",
   "url": "https://bridge.lux.network",
-  "github": "https://github.com/luxfi/bridge",
+  "github": "https://github.com/luxdao/bridge",
   "supportedChains": [96369, 96368, 1, 42161, 8453, 137, 43114],
   "peers": [],
   "capabilities": ["bridge", "mpc"],

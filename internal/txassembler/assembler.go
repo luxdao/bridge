@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/crypto/sha3"
 
-	"github.com/luxfi/bridge/internal/tokens"
+	"lux.network/bridge/internal/tokens"
 )
 
 // =============================================================================

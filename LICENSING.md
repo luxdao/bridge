@@ -2,7 +2,7 @@
 
 Lux Bridge is open source under the **BSD 3-Clause License** (see
 [LICENSE](LICENSE)) — the same permissive license the rest of the Lux
-core network stack carries (`luxfi/cli`, `luxfi/sdk`, `luxfi/genesis`).
+core network stack carries (`lux.network/cli`, `lux.network/sdk`, `lux.network/genesis`).
 
 Use it, fork it, build on it, ship commercial products with it. The
 only obligation is BSD-3's: keep the copyright notice and disclaimer,

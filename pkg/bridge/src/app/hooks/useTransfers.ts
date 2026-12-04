@@ -6,7 +6,7 @@
 //      (`${cfg.apiHost}/api/swaps/:id/events`) when the server supports it,
 //      falling back to GET polling at 2s intervals otherwise.
 //   3. When the phase enters `signing`, initiates an MPC threshold session
-//      via `@luxfi/threshold` against `cfg.mpc.publicUrl` so the UI shows
+//      via `@luxdao/threshold` against `cfg.mpc.publicUrl` so the UI shows
 //      real signer-side progress instead of a fixed `signing` label.
 //
 // Phase model is unchanged from the prior stub so SwapForm / TransferStatus
@@ -498,7 +498,7 @@ export function useTransfers(): TransferState {
             // teleport-processor.ts (background loop watching teleporter
             // contracts) is no longer on our happy path.
             useTeleporter: false,
-            appName: input.appName ?? cfg.brand?.name ?? '@luxfi/bridge',
+            appName: input.appName ?? cfg.brand?.name ?? '@luxdao/bridge',
             ...(cosigners.length > 0 ? { cosigners } : {}),
           },
           { idempotencyKey: id, signal: controller.signal },

@@ -1,5 +1,5 @@
 import { Contract, formatEther, JsonRpcProvider, parseEther, parseUnits, Wallet } from "ethers"
-import { TransactionType, swapStatusByIndex, SwapStatus, utilaTransactionStatusByIndex } from "@luxfi/core"
+import { TransactionType, swapStatusByIndex, SwapStatus, utilaTransactionStatusByIndex } from "@luxdao/core"
 
 import { UTILA_NETWORKS } from "@/domain/constants"
 import ERC20B_ABI from "@/domain/constants/ERC20B.json"

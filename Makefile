@@ -33,30 +33,30 @@ build: build-mpc build-server build-ui
 build-mpc:
 	@echo "Building MPC service..."
 	cd ../mpc && docker buildx build --platform linux/amd64,linux/arm64 \
-		-t ghcr.io/luxfi/lux-mpc:latest \
+		-t oci.hanzo.ai/luxdao/lux-mpc:latest \
 		-f Dockerfile \
 		.
 
 build-server:
 	@echo "Building Bridge server..."
 	docker buildx build --platform linux/amd64,linux/arm64 \
-		-t ghcr.io/luxfi/bridge-server:latest \
+		-t oci.hanzo.ai/luxdao/bridge-server:latest \
 		-f app/server/Dockerfile \
 		app/server/
 
 build-ui:
 	@echo "Building Bridge UI..."
 	docker buildx build --platform linux/amd64,linux/arm64 \
-		-t ghcr.io/luxfi/bridge-ui:latest \
+		-t oci.hanzo.ai/luxdao/bridge-ui:latest \
 		-f app/bridge/Dockerfile \
 		.
 
 # Push images to ghcr.io/luxfi
 push: build
 	@echo "Pushing images to ghcr.io/luxfi..."
-	docker push ghcr.io/luxfi/lux-mpc:latest
-	docker push ghcr.io/luxfi/bridge-server:latest
-	docker push ghcr.io/luxfi/bridge-ui:latest
+	docker push oci.hanzo.ai/luxdao/lux-mpc:latest
+	docker push oci.hanzo.ai/luxdao/bridge-server:latest
+	docker push oci.hanzo.ai/luxdao/bridge-ui:latest
 
 # Start local development server
 up:

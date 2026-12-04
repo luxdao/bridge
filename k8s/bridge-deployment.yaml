@@ -4,7 +4,7 @@
 # Replaces the legacy split of:
 #   - bridge-server   (Express + Prisma Node API)
 #   - bridge-ui       (Vite SPA on ghcr.io/hanzoai/spa)
-# with a single image (ghcr.io/luxfi/bridge:<tag>) that embeds the SPA
+# with a single image (oci.hanzo.ai/luxdao/bridge:<tag>) that embeds the SPA
 # via go:embed and serves the /v1/bridge/* API natively.
 #
 # Assumes the lux-bridge namespace + bridge-secrets Secret already exist
@@ -158,7 +158,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: bridge
-          image: ghcr.io/luxfi/bridge:latest
+          image: oci.hanzo.ai/luxdao/bridge:latest
           imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false

@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/luxfi/bridge/opnet-watcher/plugins"
+	"lux.network/bridge/opnet-watcher/plugins"
 )
 
 // stubPlugin implements plugins.ChainPlugin for testing.

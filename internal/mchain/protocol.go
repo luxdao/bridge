@@ -11,7 +11,7 @@ package mchain
 // orthogonal — pulsar produces secp256k1 signatures, frost produces
 // ed25519 signatures, and a single curve admits several protocols.
 //
-// Lux protocol matrix as exposed by mpcd (luxfi/mpc/cmd/mpcd):
+// Lux protocol matrix as exposed by mpcd (lux.network/mpc/cmd/mpcd):
 //
 //	classical, ECDSA  ─ cggmp21          (default for secp256k1)
 //	classical, EdDSA  ─ frost            (default for ed25519, sr25519)
@@ -64,7 +64,7 @@ const (
 
 	// ProtocolCorona is the Ring-LWE specialisation of Pulsar (rank-1
 	// MLWE collapses to RLWE). Production R-LWE lane on Lux primary
-	// network — wired into Warp 2.0 Pulse, see luxfi/warp/pulsar.
+	// network — wired into Warp 2.0 Pulse, see lux.network/warp/pulsar.
 	// PQ-safe.
 	ProtocolCorona Protocol = "corona"
 

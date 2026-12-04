@@ -1,7 +1,7 @@
 // dot_crypto.go: self-contained secp256k1 ECDSA verify for the
 // recovery-byte determination in DOTAssembler.Finalize.
 //
-// Why hand-rolled: the bridge's existing crypto deps are luxfi/crypto
+// Why hand-rolled: the bridge's existing crypto deps are lux.network/crypto
 // (CGO) and the EVM assembler's math/big-only RLP path. Adding the
 // CGO secp256k1 build dep would force every consumer of internal/txassembler
 // to link against a C compiler. Substrate-target binaries are already

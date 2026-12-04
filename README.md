@@ -2,21 +2,21 @@
 
 # Lux Bridge
 
-[![Open in Hanzo](https://hanzo.app/badges/open-in-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/luxfi/bridge&ref=main&action=open) [![Edit with Hanzo](https://hanzo.app/badges/edit-with-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/luxfi/bridge&ref=main&action=edit) [![Deploy with Hanzo](https://hanzo.app/badges/deploy-with-hanzo.svg)](https://hanzo.app/dev/open?repo=github.com/luxfi/bridge&ref=main&action=deploy)
+[![Open in Hanzo](https://hanzo.app/badges/open-in-hanzo.svg)](https://hanzo.app/dev/open?repo=lux.network/bridge&ref=main&action=open) [![Edit with Hanzo](https://hanzo.app/badges/edit-with-hanzo.svg)](https://hanzo.app/dev/open?repo=lux.network/bridge&ref=main&action=edit) [![Deploy with Hanzo](https://hanzo.app/badges/deploy-with-hanzo.svg)](https://hanzo.app/dev/open?repo=lux.network/bridge&ref=main&action=deploy)
 
 Bridge monorepo for Lux Network — a decentralized cross-chain bridge using
 Multi-Party Computation (MPC) for secure asset transfers.
 
 ## Embed the bridge SDK
 
-To embed bridge.lux.network in another app, install `@luxfi/bridge`:
+To embed bridge.lux.network in another app, install `@luxdao/bridge`:
 
 ```bash
-pnpm add @luxfi/bridge react react-dom
+pnpm add @luxdao/bridge react react-dom
 ```
 
 ```ts
-import { mountBridge } from '@luxfi/bridge'
+import { mountBridge } from '@luxdao/bridge'
 
 mountBridge({
   config: {
@@ -27,18 +27,18 @@ mountBridge({
 })
 ```
 
-`@luxfi/bridge` is the only package consumers import. All `@luxbridge/*`
+`@luxdao/bridge` is the only package consumers import. All `@luxbridge/*`
 packages are internal workspace deps and are never published.
 
 ## Package scopes
 
 | Scope | Visibility | Role |
 |---|---|---|
-| `@luxfi/bridge` | public (npm) | Canonical SDK — embed bridge UI into a host app. |
-| `@luxfi/core` | public (npm) | Shared types (Asset, Network, Contract, ...). |
-| `@luxfi/threshold` | public (npm) | T-Chain MPC threshold-signature SDK. |
-| `@luxfi/utila` | public (npm) | Utila protobuf client. |
-| `@luxbridge/lux-tenant` | private (workspace) | Slim Vite SPA for bridge.lux.network — consumes `@luxfi/bridge`. |
+| `@luxdao/bridge` | public (npm) | Canonical SDK — embed bridge UI into a host app. |
+| `@luxdao/core` | public (npm) | Shared types (Asset, Network, Contract, ...). |
+| `@luxdao/threshold` | public (npm) | T-Chain MPC threshold-signature SDK. |
+| `@luxdao/utila` | public (npm) | Utila protobuf client. |
+| `@luxbridge/lux-tenant` | private (workspace) | Slim Vite SPA for bridge.lux.network — consumes `@luxdao/bridge`. |
 | `@luxbridge/settings` | private (workspace) | Network + asset registry. |
 | `@luxbridge/explorer` | private (workspace) | On-chain explorer UI. |
 | `@luxbridge/server` | private (workspace) | Bridge API daemon. |
@@ -118,16 +118,16 @@ cd app/bridge && pnpm dev
 
 ```
 Tenant app (Lux, Hanzo, Zoo, …)
-  imports @luxfi/bridge  +  @<org>/brand
+  imports @luxdao/bridge  +  @<org>/brand
                 │
                 ▼
-    @luxfi/bridge (pkg/bridge)
+    @luxdao/bridge (pkg/bridge)
     Bridge UI inlined under src/app/
-    Direct deps: @hanzo/gui, @luxfi/threshold, wagmi, viem
+    Direct deps: @hanzo/gui, @luxdao/threshold, wagmi, viem
                 │
         ┌───────┴────────┐
         ▼                ▼
-   app/server      @luxfi/threshold
+   app/server      @luxdao/threshold
    Express+Prisma  MPC SDK (also consumed by app/server)
                           │
                           ▼
@@ -177,7 +177,7 @@ make down           # Stop infrastructure
 - [`pkg/bridge/README.md`](pkg/bridge/README.md) — consumer-facing SDK
   README (`mountBridge`, `BridgeConfig`, all config blocks)
 
-For the new bridge dev: [issue #392](https://github.com/luxfi/bridge/issues/392)
+For the new bridge dev: [issue #392](https://github.com/luxdao/bridge/issues/392)
 is the entry point — read order, repo map, open issues by priority.
 
 ## Tips

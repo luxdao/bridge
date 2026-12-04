@@ -48,7 +48,7 @@
 
 services:
   mpcd:
-    image: ghcr.io/luxfi/mpc:latest
+    image: oci.hanzo.ai/luxdao/mpc:latest
     restart: unless-stopped
 
     # Run in consensus mode: no NATS or Consul dependency.

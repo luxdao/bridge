@@ -20,7 +20,7 @@ spec:
             - "host-postgres"
       containers:
         - name: bridge-server
-          image: ghcr.io/luxfi/bridge/server:latest
+          image: oci.hanzo.ai/luxdao/bridge/server:latest
           imagePullPolicy: Always
           env:
             - name: PORT

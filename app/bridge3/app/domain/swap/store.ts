@@ -6,7 +6,7 @@ import {
   type IReactionDisposer,
 } from 'mobx'
 
-import type { Asset, Network } from '@luxfi/core'
+import type { Asset, Network } from '@luxdao/core'
 import type { AppSettings, SwapState, Bridge } from '@/domain/types' 
 
 import onNetworksOrRouteChange from './logic/on-networks-or-route-change'

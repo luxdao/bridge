@@ -1,2 +1,2 @@
-These are "remix-safe" versions of the types used by @luxfi/ui
-TODO: remove them make luxfi/ui usable by next and remix
+These are "remix-safe" versions of the types used by @luxdao/ui
+TODO: remove them make lux.network/ui usable by next and remix

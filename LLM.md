@@ -10,32 +10,32 @@ The Lux Bridge is a decentralized cross-chain bridge infrastructure that enables
 ## Package layout — public vs internal
 
 Two scopes, one canonical SDK entrypoint. Downstream consumers (Lux, Hanzo,
-Zoo, any white-label) import `@luxfi/bridge` and nothing else.
+Zoo, any white-label) import `@luxdao/bridge` and nothing else.
 
 | Path | npm name | Scope | Published |
 |---|---|---|---|
-| `pkg/bridge/` | `@luxfi/bridge` | public SDK | pending — see §Publishing |
-| `pkg/core/` | `@luxfi/core` | public shared types | yes (last 10.0.5, 2025-05-09) |
-| `pkg/threshold/` | `@luxfi/threshold` | public MPC SDK | pending — see §Publishing |
-| `pkg/utila/` | `@luxfi/utila` | public utila client | yes (last 3.0.0, 2024-11-21) |
+| `pkg/bridge/` | `@luxdao/bridge` | public SDK | pending — see §Publishing |
+| `pkg/core/` | `@luxdao/core` | public shared types | yes (last 10.0.5, 2025-05-09) |
+| `pkg/threshold/` | `@luxdao/threshold` | public MPC SDK | pending — see §Publishing |
+| `pkg/utila/` | `@luxdao/utila` | public utila client | yes (last 3.0.0, 2024-11-21) |
 | `pkg/settings/` | `@luxbridge/settings` | private workspace | no |
 | `pkg/ui/` | `@luxbridge/ui-automation` | private workspace | no |
 | `app/bridge/` | `@luxbridge/lux-tenant` | private workspace | no |
-| `app/explorer/` | `@luxbridge/explorer` | private workspace; **migration to `ghcr.io/luxfi/explorer` planned** — see §Explorer migration | no |
+| `app/explorer/` | `@luxbridge/explorer` | private workspace; **migration to `oci.hanzo.ai/luxdao/explorer` planned** — see §Explorer migration | no |
 | `app/server/` | `@luxbridge/server` | private workspace | no |
 
 Rules:
-- `@luxfi/bridge` is the ONLY package consumers import. It re-exports
+- `@luxdao/bridge` is the ONLY package consumers import. It re-exports
   `mountBridge`, `Bridge`, and the config/brand types. Internals are hidden.
 - `@luxbridge/*` packages are workspace-only. They are not published and must
   not be imported by anything outside this repo.
-- `@luxfi/{core,threshold,utila}` are generic Lux building-block libraries —
+- `@luxdao/{core,threshold,utila}` are generic Lux building-block libraries —
   bridge-agnostic, may be reused elsewhere in the Lux ecosystem.
 
-### Canonical brand sourcing — `@luxfi/brand` is the only source
+### Canonical brand sourcing — `@luxdao/brand` is the only source
 
 Every Lux-ecosystem tenant app — bridge, exchange, id, pay, etc. — pulls
-its brand identity from **one** package: `@luxfi/brand` (source repo:
+its brand identity from **one** package: `@luxdao/brand` (source repo:
 `~/work/lux/brand`). No Lux-specific brand strings, colors, logos, or
 support email addresses are baked into the SDK or any other downstream
 artefact.
@@ -43,7 +43,7 @@ artefact.
 How the bridge tenant does it (`app/bridge/src/bridge.config.ts`):
 
 ```ts
-import luxBrandJson from '@luxfi/brand/brand.json'
+import luxBrandJson from '@luxdao/brand/brand.json'
 const { shortName, primaryColor, supportEmail } = luxBrandJson.brand
 
 export const bridgeConfig: BridgeConfig = {
@@ -62,11 +62,11 @@ Rules:
 - The **SDK** (`pkg/bridge/`) is **jurisdiction-neutral**. It declares
   *no* Lux-specific brand. Tenants supply brand at mount time via
   `BridgeConfig.brand`. The SDK has no direct dependency on
-  `@luxfi/brand` — that'd be a layering violation (Zoo, Hanzo, or any
-  white-label tenant must be able to consume `@luxfi/bridge` without
+  `@luxdao/brand` — that'd be a layering violation (Zoo, Hanzo, or any
+  white-label tenant must be able to consume `@luxdao/bridge` without
   pulling Lux brand metadata into their bundle).
 - **App-specific endpoints** (`api.bridge.lux.network`, `docs.lux.network/bridge`)
-  belong to the bridge product and are independent of `@luxfi/brand`'s
+  belong to the bridge product and are independent of `@luxdao/brand`'s
   `appDomain` (`lux.exchange` — that's the exchange product's domain).
 - **SSR / no-window fallbacks** in the SDK derive from `cfg.apiHost`
   rather than hardcoding a Lux URL — see `deriveAppOrigin` in
@@ -76,7 +76,7 @@ Other Lux apps follow the same pattern: `~/work/lux/exchange` reads
 the full brand block; `~/work/lux/id` reads `name` + `primaryColor` +
 `appDomain`; etc. If you find a hardcoded brand string in any Lux app,
 it's a leak — file it as a follow-up issue and route the value through
-`@luxfi/brand`.
+`@luxdao/brand`.
 
 ### History — what got folded together
 
@@ -94,7 +94,7 @@ it's a leak — file it as a follow-up issue and route the value through
 ## SDK mount pattern
 
 ```ts
-import { mountBridge } from '@luxfi/bridge'
+import { mountBridge } from '@luxdao/bridge'
 
 mountBridge({
   config: {
@@ -145,16 +145,16 @@ focused the menu.
 `.github/workflows/publish.yml` fires on `v*` tag push, runs on the
 self-hosted `lux-build` runner. Runs `pnpm publish -r --access public
 --no-git-checks` — pnpm walks the workspace, skips `private: true`
-packages, and publishes any `@luxfi/*` package whose version is not yet
+packages, and publishes any `@luxdao/*` package whose version is not yet
 on npmjs.org. Bump versions in PRs; tag once merged.
 
 **Status as of 2026-05-22**: the workflow is wired and hardened (fail-fast
 on missing `NPM_TOKEN`/`NODE_AUTH_TOKEN`; token baked into the
 `NPM_CONFIG_USERCONFIG` path because pnpm doesn't expand `${VAR}` in
-.npmrc) but `@luxfi/bridge` and `@luxfi/threshold` are still 404 on
-npmjs.org. Confirmed by `@luxfi/core` 10.0.5 and `@luxfi/utila` 3.0.0
+.npmrc) but `@luxdao/bridge` and `@luxdao/threshold` are still 404 on
+npmjs.org. Confirmed by `@luxdao/core` 10.0.5 and `@luxdao/utila` 3.0.0
 both pre-dating every `v1.1.x` tag — no v1.1.x release has ever shipped
-to npm. Most likely missing `NPM_TOKEN` secret on the `luxfi/bridge` repo
+to npm. Most likely missing `NPM_TOKEN` secret on the `lux.network/bridge` repo
 (Settings → Secrets and variables → Actions) OR an unavailable
 `lux-build` runner pool. The v1.1.10 fail-fast guard will surface either
 clearly on the next run.
@@ -162,12 +162,12 @@ clearly on the next run.
 ## Explorer migration
 
 `app/explorer/` (`@luxbridge/explorer`, Next.js standalone) is on a
-deprecation path. The canonical replacement is **`ghcr.io/luxfi/explorer`**
+deprecation path. The canonical replacement is **`oci.hanzo.ai/luxdao/explorer`**
 — a single Go binary at `~/work/lux/explorer` that:
 
-- Indexes EVM chains via [`luxfi/indexer`](https://github.com/luxfi/indexer)
-- Exposes per-chain GraphQL via [`luxfi/graph`](https://github.com/luxfi/graph)
-- Serves the embedded SPA from [`luxfi/explore`](https://github.com/luxfi/explore) via `go:embed`
+- Indexes EVM chains via [`lux.network/indexer`](https://github.com/luxdao/indexer)
+- Exposes per-chain GraphQL via [`lux.network/graph`](https://github.com/luxdao/graph)
+- Serves the embedded SPA from [`lux.network/explore`](https://github.com/luxdao/explore) via `go:embed`
 
 Routes (served from one binary, port-flexible):
 
@@ -179,7 +179,7 @@ Routes (served from one binary, port-flexible):
 | `/v1/graph/{slug}/{subgraph}/graphql` | Per-chain, per-subgraph GraphQL |
 | `/v1/explorer/realtime` | WebSocket realtime hub |
 
-Migration plan: deploy `luxfi/explorer` alongside `app/explorer/`,
+Migration plan: deploy `lux.network/explorer` alongside `app/explorer/`,
 hostname-cutover (`bridge-explorer.lux.network`) on K8s, delete the
 Next.js app after one-week soak.
 
@@ -189,16 +189,16 @@ the migration is UI-only.
 ## Architecture Summary
 
 ### Core Technology Stack
-- **SDK**: `@luxfi/bridge` — TypeScript source-published; React 18 + Tamagui
+- **SDK**: `@luxdao/bridge` — TypeScript source-published; React 18 + Tamagui
   (`@hanzo/gui` v7 + `@hanzogui/*` peer-optional primitives); wagmi 2 + viem 2
-  + `@tanstack/react-query` 5 for wallet; `@luxfi/threshold` for native MPC
+  + `@tanstack/react-query` 5 for wallet; `@luxdao/threshold` for native MPC
   threshold sign sessions
 - **Tenant apps**: Vite + React 18.3.1 (`app/bridge/` = `@luxbridge/lux-tenant`,
   `app/explorer/` = `@luxbridge/explorer`)
 - **Backend**: Node.js + Express + Prisma (`app/server/` = bridge API at
   `api.bridge.lux.network`)
-- **MPC Framework**: 2-of-3 threshold signature scheme using `github.com/luxfi/mpc`
-  (Go); client-side session helper via `@luxfi/threshold` (TS)
+- **MPC Framework**: 2-of-3 threshold signature scheme using `lux.network/mpc`
+  (Go); client-side session helper via `@luxdao/threshold` (TS)
 - **Smart Contracts**: Solidity (OpenZeppelin), deployed on multiple chains
 - **Infrastructure**: Docker, Kubernetes, PostgreSQL, NATS, Consul, Vault (KMS)
 - **Authentication**: Lux ID (Casdoor) for unified auth
@@ -209,24 +209,24 @@ the migration is UI-only.
 ### System Architecture
 ```
                    ┌──────────────────────────────────┐
-Tenant app         │ @luxfi/bridge  (pkg/bridge/)     │
+Tenant app         │ @luxdao/bridge  (pkg/bridge/)     │
 (app/bridge/,      │ exports: Bridge, mountBridge,    │
  app/explorer/)    │   BridgeConfig, types            │
 imports SDK +      │                                  │
 brand:             │ Bridge UI is INLINED at          │
-  @luxfi/bridge ─▶ │   pkg/bridge/src/app/            │
-  @luxfi/brand     │ (no @luxbridge/app-v3, no        │
+  @luxdao/bridge ─▶ │   pkg/bridge/src/app/            │
+  @luxdao/brand     │ (no @luxbridge/app-v3, no        │
                    │  workspace cycle, no lazy load)  │
                    │                                  │
                    │ Direct deps:                     │
-                   │   @hanzo/gui, @luxfi/threshold,  │
+                   │   @hanzo/gui, @luxdao/threshold,  │
                    │   wagmi, viem, react-query       │
                    └─────────────┬────────────────────┘
                                  │
                 ┌────────────────┴─────────────────┐
                 ▼                                  ▼
     ┌───────────────────────┐         ┌──────────────────────┐
-    │ app/server            │         │ @luxfi/threshold     │
+    │ app/server            │         │ @luxdao/threshold     │
     │ Bridge API            │         │ MPC threshold SDK    │
     │ Express + Prisma      │         │ (consumed by BOTH    │
     │ api.bridge.lux.network│         │  SDK + server)       │
@@ -315,7 +315,7 @@ Lux / Hanzo zero-copy app protocol.
   The whole point of ZAP is to be brand-neutral and wire-compatible
   across Go / Rust / TS without pulling in the upstream Cap'n Proto JS
   ecosystem.
-- The `@zap-proto/*` scope is brand-neutral. Don't publish `@luxfi/zap-*`
+- The `@zap-proto/*` scope is brand-neutral. Don't publish `@luxdao/zap-*`
   or `@hanzoai/zap-*` variants — they'd fork the wire format and break
   cross-stack RPC.
 - Source of truth for the wire format: `~/work/zap/README.md` (Go) +
@@ -329,9 +329,9 @@ user-facing UI + SDK is `~/work/lux/bridge` (this repo) and ships ONE
 Lux-branded tenant (`app/bridge/`). Foreign-brand bridge surfaces
 (Hanzo, Zoo, Pars, third-party) MUST live in their own repos and own
 their brand assets there — typically a thin shim repo (e.g.
-`zooai/bridge-shim`) that consumes `@luxfi/bridge` plus its own brand
+`zooai/bridge-shim`) that consumes `@luxdao/bridge` plus its own brand
 package. No foreign-brand tenant manifests, logos, or color tokens
-belong in `luxfi/bridge`. The SDK is the integration point; tenants
+belong in `lux.network/bridge`. The SDK is the integration point; tenants
 are thin and live where their brand lives.
 
 ### Native Lux services — m-chain (MPC) + KMS + f-chain
@@ -377,7 +377,7 @@ from the bridge tenant SDK:
 
 | Service | Frontend repo / path | Stack | Domain |
 |---|---|---|---|
-| **m-chain (mpcd)** | `~/work/lux/mpc/dashboard/` (`@luxfi/mpc-dashboard`) | Next.js 15 + React 19 + zustand | `mpc.lux.network/dashboard` |
+| **m-chain (mpcd)** | `~/work/lux/mpc/dashboard/` (`@luxdao/mpc-dashboard`) | Next.js 15 + React 19 + zustand | `mpc.lux.network/dashboard` |
 | **KMS** | `~/work/lux/kms/frontend/` (`@hanzo/kms-frontend`) | Vite + React | `kms.lux.cloud` |
 | **f-chain (fhed)** | **DOES NOT EXIST** — see below | — | — |
 
@@ -409,7 +409,7 @@ Recommended scaffold (when scheduled):
 
 ```
 ~/work/lux/fhe/dashboard/   # new Next.js app, mirror of mpc/dashboard
-  package.json              @luxfi/fchain-dashboard
+  package.json              @luxdao/fchain-dashboard
   app/                      # Next.js app router
   components/cluster/       # ClusterStatus, PeerList
   components/keys/          # PublicKeyRegistry, ExportButton
@@ -514,7 +514,7 @@ unreachable in the UI.
 
 ### Delivery (as of 2026-08-08) — CI cannot ship this repo
 
-`app/server` changes reach production as: build → `ghcr.io/luxfi/bridge-server`
+`app/server` changes reach production as: build → `oci.hanzo.ai/luxdao/bridge-server`
 → bump the digest in `~/work/lux/universe/deploy/lux-bridge/bridge-server.yaml`
 → hanzo-cd syncs (`apps.hanzo.ai/installation-id: hanzo-cd`). Production runs a
 **digest-pinned** image with `imagePullPolicy: IfNotPresent`.
@@ -527,8 +527,8 @@ Three things are stale or broken in that path:
 - `server.yml` only runs `kubectl rollout restart`, which delivers nothing
   against a digest-pinned deployment, and names no namespace (production is
   `lux-bridge`).
-- `app/server/k8s/bridge-deployment.yaml` names `ghcr.io/luxfi/bridge/server:latest`
-  with `Always`. Production is `ghcr.io/luxfi/bridge-server@sha256:…`. The repo
+- `app/server/k8s/bridge-deployment.yaml` names `oci.hanzo.ai/luxdao/bridge/server:latest`
+  with `Always`. Production is `oci.hanzo.ai/luxdao/bridge-server@sha256:…`. The repo
   manifest does not describe production. `docker:build` and `docker:push` in
   `app/server/package.json` also disagree with each other on the image name.
 
@@ -566,7 +566,7 @@ All wrapped tokens follow the ERC20B standard with mint/burn capabilities:
 ### Development
 ```bash
 # Clone and install
-git clone https://github.com/luxfi/bridge
+git clone https://github.com/luxdao/bridge
 cd bridge
 pnpm install
 
@@ -690,7 +690,7 @@ CASDOOR_ENDPOINT=http://localhost:8000
 - Bridge UI (tenant `app/bridge/`): **3001** (Vite dev/preview server)
 - Bridge API (`app/server/`): 5000 (Express)
 - Bridge explorer (`app/explorer/`, legacy): 3002 (Next.js)
-- Bridge explorer (`ghcr.io/luxfi/explorer`, replacement): port-flexible
+- Bridge explorer (`oci.hanzo.ai/luxdao/explorer`, replacement): port-flexible
 - MPC Nodes: 6000-6002 (HTTP), 9090-9092 (gRPC)
 - PostgreSQL: 5433 (bridge), 5434 (auth)
 - Vault (KMS): 8200

@@ -1,6 +1,6 @@
 // Utila cosigner — happy / rejected / failed / timeout / no-vault.
 //
-// We mock `@luxfi/utila`'s createGrpcClient + serviceAccountAuthStrategy
+// We mock `@luxdao/utila`'s createGrpcClient + serviceAccountAuthStrategy
 // so the unit tests never touch the real API. The contract being tested
 // is the Utila TransactionState_Enum partition + evm_personal_sign /
 // getTransaction round-trip. Real types come from
@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
   serviceAccountAuthStrategy: vi.fn().mockReturnValue("interceptor"),
 }))
 
-vi.mock("@luxfi/utila", () => ({
+vi.mock("@luxdao/utila", () => ({
   createGrpcClient: mocks.createGrpcClient,
   serviceAccountAuthStrategy: mocks.serviceAccountAuthStrategy,
 }))

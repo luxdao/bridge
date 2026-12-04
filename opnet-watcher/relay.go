@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luxfi/crypto"
+	"lux.network/crypto"
 )
 
 // Relay submits signed proofs to the Teleporter contract on Lux C-Chain.

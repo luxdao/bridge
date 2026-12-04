@@ -1,14 +1,14 @@
 // bridge.lux.network — slim tenant entry.
 //
-// Everything bridge-related lives in @luxfi/bridge (UI, hooks, types).
-// Everything brand-related lives in @luxfi/brand. This file does nothing
+// Everything bridge-related lives in @luxdao/bridge (UI, hooks, types).
+// Everything brand-related lives in @luxdao/brand. This file does nothing
 // but pin a config and call the SDK's mountBridge().
 //
 // To change behavior:
-//   - brand:  ~/work/lux/brand          → bump @luxfi/brand
-//   - bridge: ~/work/lux/bridge/pkg/bridge → bump @luxfi/bridge
+//   - brand:  ~/work/lux/brand          → bump @luxdao/brand
+//   - bridge: ~/work/lux/bridge/pkg/bridge → bump @luxdao/bridge
 
-import { mountBridge } from '@luxfi/bridge'
+import { mountBridge } from '@luxdao/bridge'
 
 import { bridgeConfig } from './bridge.config'
 

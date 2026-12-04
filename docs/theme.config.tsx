@@ -4,12 +4,12 @@ import { DocsThemeConfig } from 'nextra-theme-docs'
 const config: DocsThemeConfig = {
   logo: <span>Lux Bridge</span>,
   project: {
-    link: 'https://github.com/luxfi/bridge',
+    link: 'https://github.com/luxdao/bridge',
   },
   chat: {
     link: 'https://discord.gg/luxnetwork',
   },
-  docsRepositoryBase: 'https://github.com/luxfi/bridge/tree/main/docs',
+  docsRepositoryBase: 'https://github.com/luxdao/bridge/tree/main/docs',
   footer: {
     text: 'Lux Bridge Documentation',
   },

@@ -2,7 +2,7 @@
 //
 // Replaces the legacy NATS/Consul-coupled BridgeMPCIntegration with a
 // synchronous HTTP call against the canonical mpcd daemon
-// (~/work/lux/mpc, github.com/luxfi/mpc). The bridge no longer needs
+// (~/work/lux/mpc, lux.network/mpc). The bridge no longer needs
 // NATS for pub/sub or Consul for shared state — mpcd's HTTP API does
 // threshold signing in a single round-trip, and per-swap state lives
 // in Postgres via Prisma.

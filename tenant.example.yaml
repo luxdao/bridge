@@ -1,4 +1,4 @@
-# tenant.example.yaml — declarative tenant config for luxfi/bridge.
+# tenant.example.yaml — declarative tenant config for lux.network/bridge.
 #
 # Mount this file at /etc/bridge/tenant.yaml in the K8s deployment, then
 # pass --tenant-config /etc/bridge/tenant.yaml on the daemon command
@@ -8,7 +8,7 @@
 #
 # White-label shim repos (hanzo/bridge-shim, zoo/bridge-shim,
 # pars/bridge-shim) each ship their own tenant.yaml
-# and import luxfi/bridge as the upstream OSS dep. See those shim
+# and import lux.network/bridge as the upstream OSS dep. See those shim
 # repos for production examples.
 
 # ─── brand ────────────────────────────────────────────────────────────────

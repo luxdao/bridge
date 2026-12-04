@@ -46,7 +46,7 @@ services:
 
   # MPC Nodes (3 nodes for 2-of-3 threshold) — ZAP p2p, no NATS/Consul
   mpc-node-0:
-    image: ghcr.io/luxfi/mpc:latest
+    image: oci.hanzo.ai/luxdao/mpc:latest
     container_name: bridge-mpc-0
     environment:
       - NODE_ID=mpc-node-0
@@ -64,7 +64,7 @@ services:
         condition: service_healthy
 
   mpc-node-1:
-    image: ghcr.io/luxfi/mpc:latest
+    image: oci.hanzo.ai/luxdao/mpc:latest
     container_name: bridge-mpc-1
     environment:
       - NODE_ID=mpc-node-1
@@ -82,7 +82,7 @@ services:
         condition: service_healthy
 
   mpc-node-2:
-    image: ghcr.io/luxfi/mpc:latest
+    image: oci.hanzo.ai/luxdao/mpc:latest
     container_name: bridge-mpc-2
     environment:
       - NODE_ID=mpc-node-2
@@ -122,7 +122,7 @@ services:
 
   # Bridge Server
   bridge-server:
-    image: ghcr.io/luxfi/bridge-server:latest
+    image: oci.hanzo.ai/luxdao/bridge-server:latest
     container_name: bridge-server
     environment:
       - NODE_ENV=development
@@ -155,7 +155,7 @@ services:
     command: npm run dev
 
   # Bridge UI — Vite SPA. Local-dev compose mounts host source and runs
-  # `pnpm dev` on port 3001 for hot-reload. Built image (ghcr.io/luxfi/
+  # `pnpm dev` on port 3001 for hot-reload. Built image (oci.hanzo.ai/luxdao/
   # bridge-ui:latest) is `ghcr.io/hanzoai/spa` serving prebuilt /dist on
   # port 80 — used by compose.testnet.yml / compose.mainnet.yml / k8s.
   # node:22-alpine matches app/bridge/Dockerfile build stage.

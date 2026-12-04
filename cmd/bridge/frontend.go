@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luxfi/bridge/pkg/tenant"
+	"lux.network/bridge/pkg/tenant"
 )
 
 // titleRe / descRe locate the SPA's build-time (Lux) <title> and meta
@@ -51,7 +51,7 @@ func brandIndex(idx []byte, tcfg *tenant.Config) []byte {
 }
 
 // staticFS is the embedded SPA. The Dockerfile populates static/ from a
-// luxfi/bridge UI build before the Go build runs; for local dev a
+// lux.network/bridge UI build before the Go build runs; for local dev a
 // placeholder index.html is committed so go:embed always succeeds.
 //
 //go:embed all:static

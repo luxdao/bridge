@@ -15,7 +15,7 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // evmChainIDs maps a network's internal_name to its EIP-155 chain id.

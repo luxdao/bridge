@@ -1,5 +1,5 @@
 {
-  "name": "@luxfi/bridge-docs",
+  "name": "@luxdao/bridge-docs",
   "version": "1.0.0",
   "description": "Documentation site for Lux Bridge",
   "scripts": {

@@ -47,7 +47,7 @@ services:
       retries: 10
 
   bridge-server:
-    image: ghcr.io/luxfi/bridge-server:latest
+    image: oci.hanzo.ai/luxdao/bridge-server:latest
     container_name: bridge-server-standalone
     depends_on:
       postgres: { condition: service_healthy }
@@ -70,7 +70,7 @@ services:
     restart: unless-stopped
 
   bridge-ui:
-    image: ghcr.io/luxfi/bridge:latest
+    image: oci.hanzo.ai/luxdao/bridge:latest
     container_name: bridge-ui-standalone
     depends_on:
       bridge-server: { condition: service_started }

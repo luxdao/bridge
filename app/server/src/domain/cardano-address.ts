@@ -5,7 +5,7 @@ import { bech32 } from "@scure/base"
  * Cardano addresses from an Ed25519 public key, per CIP-19.
  *
  * The key is the same one Solana uses — Ed25519, signed by FROST, which
- * luxfi/threshold supports natively. Only the address differs: Solana's is the
+ * lux.network/threshold supports natively. Only the address differs: Solana's is the
  * base58 public key itself, Cardano's is a hash of it inside a typed,
  * network-tagged, bech32 envelope. Mapping Cardano to Solana's address type
  * therefore produced a well-formed string that meant nothing on Cardano.

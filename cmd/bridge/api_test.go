@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luxfi/bridge"
+	"lux.network/bridge"
 	"github.com/zap-proto/zip"
 	middleware "github.com/zap-proto/zip/middleware"
 )

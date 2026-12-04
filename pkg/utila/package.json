@@ -1,5 +1,5 @@
 {
-  "name": "@luxfi/utila",
+  "name": "@luxdao/utila",
   "version": "3.0.0",
   "dependencies": {
     "@bufbuild/buf": "1.69.0",

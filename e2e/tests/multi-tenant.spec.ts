@@ -1,6 +1,6 @@
 // Multi-tenant brand-routing spec.
 //
-// The @luxfi/bridge SDK is jurisdiction-neutral. Tenants (Lux, Zoo, future
+// The @luxdao/bridge SDK is jurisdiction-neutral. Tenants (Lux, Zoo, future
 // downstream consumers) supply their own BridgeConfig and the SDK applies
 // brand metadata to the host document via `applyBrandMetadata` — which
 // sets `document.title`, the favicon, and the `--brand-primary` /

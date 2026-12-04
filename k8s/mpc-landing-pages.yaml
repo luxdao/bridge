@@ -215,7 +215,7 @@ data:
       <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap">
         <a href="https://bridge.lux.network" class="btn btn-primary">Go to Bridge</a>
         <a href="https://explore.lux.network" class="btn btn-outline">Explorer</a>
-        <a href="https://github.com/luxfi/mpc" class="btn btn-outline">GitHub</a>
+        <a href="https://github.com/luxdao/mpc" class="btn btn-outline">GitHub</a>
       </div>
     </div>
     </div>
@@ -227,7 +227,7 @@ data:
         <a href="https://lux.network">lux.network</a>
         <a href="https://explore.lux.network">Explorer</a>
         <a href="https://bridge.lux.network">Bridge</a>
-        <a href="https://github.com/luxfi/mpc">GitHub</a>
+        <a href="https://github.com/luxdao/mpc">GitHub</a>
       </div>
     </div>
     </footer>

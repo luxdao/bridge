@@ -1,4 +1,4 @@
-import { UTILA_NETWORK } from "@luxfi/core"
+import { UTILA_NETWORK } from "@luxdao/core"
 
 export default class KnownInternalNames {
   static Exchanges = class {

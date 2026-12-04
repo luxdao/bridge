@@ -15,8 +15,8 @@
   "type": "module",
   "dependencies": {
     "@hanzo/ui": "catalog:",
-    "@luxfi/core": "catalog:",
-    "@luxfi/menu-icons": "1.0.2",
+    "@luxdao/core": "catalog:",
+    "@luxdao/menu-icons": "1.0.2",
     "@remix-run/node": "^2.15.1",
     "@remix-run/react": "^2.15.1",
     "@remix-run/route-config": "^2.15.2",

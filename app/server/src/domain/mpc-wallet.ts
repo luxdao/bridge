@@ -167,7 +167,7 @@ export async function createMPCWalletForDeposit(
       break
     case "ada": {
       // Same key as Solana — Ed25519, signed by FROST, which
-      // luxfi/threshold supports natively. Only the address differs:
+      // lux.network/threshold supports natively. Only the address differs:
       // Solana's IS the public key, Cardano's is blake2b-224 of it inside a
       // typed, network-tagged bech32 envelope. Mapped to "sol" this handed
       // out a Solana-shaped string to send ADA to.

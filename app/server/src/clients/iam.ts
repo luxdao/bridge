@@ -1,6 +1,6 @@
 // IAM OAuth2 client_credentials minter — brand-neutral.
 //
-// Mirrors the canonical Go client (github.com/luxfi/kms/pkg/iamclient)
+// Mirrors the canonical Go client (lux.network/kms/pkg/iamclient)
 // in TypeScript: short-lived bearer tokens scoped to an audience,
 // cached per-audience with early refresh. The bridge backend mints:
 //   - audience=kms  for the KMSClient (secrets)

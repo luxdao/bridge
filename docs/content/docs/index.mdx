@@ -18,18 +18,18 @@ The Lux Bridge architecture consists of several interconnected layers:
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  Tenant app (Lux, Hanzo, Zoo, …) — ~120 LOC Vite SPA        │
-│  imports @luxfi/bridge + @<org>/brand                        │
+│  imports @luxdao/bridge + @<org>/brand                        │
 └────────────────────────┬────────────────────────────────────┘
                          │
 ┌────────────────────────▼────────────────────────────────────┐
-│  @luxfi/bridge  — public SDK (pkg/bridge)                   │
+│  @luxdao/bridge  — public SDK (pkg/bridge)                   │
 │  Bridge UI INLINED under src/app/ (no lazy workspace deps)  │
-│  Direct deps: @hanzo/gui (Tamagui), @luxfi/threshold,       │
+│  Direct deps: @hanzo/gui (Tamagui), @luxdao/threshold,       │
 │               wagmi, viem, @tanstack/react-query            │
 └─────────────┬────────────────────────────┬──────────────────┘
               │                            │
 ┌─────────────▼──────────────┐   ┌─────────▼──────────────────┐
-│ app/server                 │   │ @luxfi/threshold (T-Chain) │
+│ app/server                 │   │ @luxdao/threshold (T-Chain) │
 │ Bridge API                 │   │ MPC threshold-sign SDK     │
 │ Express + Prisma           │   │ (consumed by BOTH the      │
 │ api.bridge.lux.network     │   │  bridge SDK + app/server)  │
@@ -305,7 +305,7 @@ ws.on('message', (data) => {
 #### 1. Install Dependencies
 
 ```bash
-npm install @luxfi/bridge-contracts
+npm install @luxdao/bridge-contracts
 ```
 
 #### 2. Import Bridge Interface
@@ -313,7 +313,7 @@ npm install @luxfi/bridge-contracts
 ```solidity
 pragma solidity ^0.8.20;
 
-import "@luxfi/bridge-contracts/interfaces/IBridge.sol";
+import "@luxdao/bridge-contracts/interfaces/IBridge.sol";
 
 contract MyContract {
     IBridge public bridge;
@@ -339,13 +339,13 @@ contract MyContract {
 #### Installation
 
 ```bash
-npm install @luxfi/bridge-sdk
+npm install @luxdao/bridge-sdk
 ```
 
 #### Basic Usage
 
 ```typescript
-import { LuxBridge, ChainId } from '@luxfi/bridge-sdk';
+import { LuxBridge, ChainId } from '@luxdao/bridge-sdk';
 
 // Initialize bridge
 const bridge = new LuxBridge({
@@ -417,7 +417,7 @@ const transfer = await bridge.transfer({
 #### 1. Clone Repository
 
 ```bash
-git clone https://github.com/luxfi/bridge
+git clone https://github.com/luxdao/bridge
 cd bridge
 ```
 
@@ -530,7 +530,7 @@ spec:
     spec:
       containers:
       - name: bridge-api
-        image: luxfi/bridge-api:latest
+        image: lux.network/bridge-api:latest
         ports:
         - containerPort: 5000
         env:
@@ -550,7 +550,7 @@ version: '3.8'
 
 services:
   bridge-api:
-    image: luxfi/bridge-api:latest
+    image: lux.network/bridge-api:latest
     environment:
       NODE_ENV: production
     networks:
@@ -561,7 +561,7 @@ services:
         condition: on-failure
 
   mpc-node:
-    image: luxfi/mpc-node:latest
+    image: lux.network/mpc-node:latest
     environment:
       NODE_ENV: production
     networks:
@@ -829,7 +829,7 @@ In case of critical vulnerabilities:
 ## Resources & Support
 
 ### Documentation
-- [GitHub Repository](https://github.com/luxfi/bridge)
+- [GitHub Repository](https://github.com/luxdao/bridge)
 - [API Documentation](https://docs.lux.network/bridge/api)
 - [Smart Contract Documentation](https://docs.lux.network/bridge/contracts)
 - [Video Tutorials](https://youtube.com/luxnetwork)

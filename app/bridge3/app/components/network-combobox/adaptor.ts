@@ -1,6 +1,6 @@
 
 import { type ListAdaptor } from '@hanzo/ui/primitives-common'
-import type { Network } from '@luxfi/core'
+import type { Network } from '@luxdao/core'
 
 export default {
   getValue:   (el: Network): string => (el.internal_name),

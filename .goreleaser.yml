@@ -1,7 +1,7 @@
 # goreleaser config for the bridge Go binaries.
 #
 # Triggered by the release workflow on `v*` tag push (same tag that
-# drives the npm publish of @luxfi/bridge — the Go and TS sides ship
+# drives the npm publish of @luxdao/bridge — the Go and TS sides ship
 # together). Builds native binaries for all six policy platforms.
 #
 # Scope: cmd/bridge (the API + frontend host) — the canonical Go

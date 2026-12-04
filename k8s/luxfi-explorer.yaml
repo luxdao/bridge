@@ -2,9 +2,9 @@
 #
 # Replaces the legacy Next.js app/explorer/ (@luxbridge/explorer). The new
 # binary embeds three Lux libraries via go:embed:
-#   - luxfi/indexer  →  EVM chain indexer
-#   - luxfi/graph    →  per-chain GraphQL engine
-#   - luxfi/explore  →  Next.js SPA frontend
+#   - lux.network/indexer  →  EVM chain indexer
+#   - lux.network/graph    →  per-chain GraphQL engine
+#   - lux.network/explore  →  Next.js SPA frontend
 #
 # Routes (served from one process, see ~/work/lux/explorer/README.md):
 #   /                                    SPA (embedded, SPA-routing fallback)
@@ -82,10 +82,10 @@ spec:
     spec:
       containers:
         - name: explorer
-          # TODO(#387): pin to a specific semver once the luxfi/explorer
+          # TODO(#387): pin to a specific semver once the lux.network/explorer
           # release cadence stabilises. `:latest` is fine for the soak
           # window but switch to `:vX.Y.Z` before the legacy delete step.
-          image: ghcr.io/luxfi/explorer:latest
+          image: oci.hanzo.ai/luxdao/explorer:latest
           imagePullPolicy: Always
           ports:
             - containerPort: 3000

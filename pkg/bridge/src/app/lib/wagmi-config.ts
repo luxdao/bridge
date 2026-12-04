@@ -13,7 +13,7 @@
 //
 // PQ note: wagmi handles classical EVM transport (HTTPS + secp256k1
 // signatures). Post-quantum signing happens in the MPC threshold layer
-// (`@luxfi/threshold`) — wagmi is plumbing for the *user* leg, MPC is
+// (`@luxdao/threshold`) — wagmi is plumbing for the *user* leg, MPC is
 // plumbing for the *bridge* leg.
 
 import {

@@ -16,7 +16,7 @@ import type { LinksFunction } from '@vercel/remix'
 import { Analytics } from '@vercel/analytics/react'
 
 import { BreakpointIndicator } from '@hanzo/ui/primitives-common'
-import type { Network } from '@luxfi/core'
+import type { Network } from '@luxdao/core'
 
 import luxGlobalCss from '@/style/lux-global-non-next.css?url'
 import cartAnimationCss from '@/style/cart-animation.css?url'

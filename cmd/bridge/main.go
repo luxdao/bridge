@@ -27,7 +27,7 @@
 //	/v1/bridge/rate, /settings, /explorer/* legacy reverse-proxy (when --backend is set)
 //
 // HTTP framework: github.com/zap-proto/zip (Sinatra-style on Fiber v3 /
-// fasthttp). Logging: github.com/luxfi/log. This is the canonical Hanzo
+// fasthttp). Logging: lux.network/log. This is the canonical Hanzo
 // Go stack; do NOT introduce stdlib net/http handlers, slog, or zap on
 // new paths — use zip.Ctx + luxlog throughout.
 package main
@@ -49,16 +49,16 @@ import (
 	"github.com/zap-proto/zip"
 	"github.com/zap-proto/zip/middleware"
 
-	"github.com/luxfi/bridge"
-	"github.com/luxfi/bridge/internal/bchain"
-	"github.com/luxfi/bridge/internal/broadcast"
-	"github.com/luxfi/bridge/internal/depositcheck"
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/substrate"
-	"github.com/luxfi/bridge/internal/tokens"
-	"github.com/luxfi/bridge/internal/txassembler"
-	"github.com/luxfi/bridge/pkg/tenant"
-	luxlog "github.com/luxfi/log"
+	"lux.network/bridge"
+	"lux.network/bridge/internal/bchain"
+	"lux.network/bridge/internal/broadcast"
+	"lux.network/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/substrate"
+	"lux.network/bridge/internal/tokens"
+	"lux.network/bridge/internal/txassembler"
+	"lux.network/bridge/pkg/tenant"
+	luxlog "lux.network/log"
 )
 
 // parseRPCOverrides parses --source-rpc-overrides into a map.
@@ -96,7 +96,7 @@ func main() {
 	tenantPath := flag.String("tenant-config", envOr("BRIDGE_TENANT_CONFIG", ""),
 		"path to the tenant config (tenant.yaml). When set, brand/IAM/KMS/MPC/PQ/supportedChains "+
 			"come from this file instead of per-flag defaults. White-label shim repos pass this; "+
-			"the canonical luxfi/bridge deployment may omit it and fall back to flag-driven defaults.")
+			"the canonical lux.network/bridge deployment may omit it and fall back to flag-driven defaults.")
 	cfgPath := flag.String("config", envOr("BRIDGE_CONFIG", "/etc/bridge/networks.yaml"), "path to networks.yaml")
 	addr := flag.String("addr", envOr("BRIDGE_ADDR", ":8080"), "listen address")
 	backend := flag.String("backend", envOr("BRIDGE_BACKEND_URL", ""), "legacy Node backend URL for proxied routes (empty disables proxy)")

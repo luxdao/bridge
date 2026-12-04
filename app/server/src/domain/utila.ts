@@ -2,8 +2,8 @@ import jwt from "jsonwebtoken"
 import { createVerify, constants } from "crypto"
 import { Request, Response, NextFunction } from "express"
 
-import { createGrpcClient, serviceAccountAuthStrategy } from "@luxfi/utila"
-import { UTILA_TRANSACTION_CREATED, UTILA_TRANSACTION_STATE_UPDATED } from "@luxfi/core"
+import { createGrpcClient, serviceAccountAuthStrategy } from "@luxdao/utila"
+import { UTILA_TRANSACTION_CREATED, UTILA_TRANSACTION_STATE_UPDATED } from "@luxdao/core"
 
 import logger from "@/logger"
 

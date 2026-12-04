@@ -70,7 +70,7 @@ create_release() {
 - Updated development workflow
 
 ### ✨ New Features
-- Direct integration with \`github.com/luxfi/mpc\` package
+- Direct integration with \`lux.network/mpc\` package
 - Unified authentication with Lux ID (Casdoor)
 - Secure key management with HashiCorp Vault
 - Service discovery with Consul
@@ -186,7 +186,7 @@ main() {
     echo "- Created GitHub release"
     echo "- CI/CD status checked"
     echo ""
-    echo "View the release at: https://github.com/luxfi/bridge/releases/tag/v1.0.0"
+    echo "View the release at: https://github.com/luxdao/bridge/releases/tag/v1.0.0"
 }
 
 # Run main function

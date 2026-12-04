@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 	"github.com/zap-proto/zip"
 )
 

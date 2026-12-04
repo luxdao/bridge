@@ -2,13 +2,13 @@
 // See the file LICENSE for licensing terms.
 
 /**
- * @luxfi/threshold - T-Chain (ThresholdVM) SDK
+ * @luxdao/threshold - T-Chain (ThresholdVM) SDK
  *
  * TypeScript SDK for interacting with T-Chain MPC threshold signatures.
  *
  * @example
  * ```ts
- * import { ThresholdClient } from '@luxfi/threshold'
+ * import { ThresholdClient } from '@luxdao/threshold'
  *
  * const client = new ThresholdClient({
  *   endpoint: 'http://localhost:9650/v1/chain/T'

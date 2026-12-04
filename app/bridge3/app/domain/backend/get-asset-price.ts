@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-import type { Asset } from '@luxfi/core'
+import type { Asset } from '@luxdao/core'
 
 const getAssetPrice = async (a: Asset): Promise<number | undefined> => {
 

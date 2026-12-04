@@ -1,4 +1,4 @@
-// Runtime config plumbing for the @luxfi/bridge SDK.
+// Runtime config plumbing for the @luxdao/bridge SDK.
 //
 // The SDK is declarative: a host passes a `BridgeConfig` once at mount time
 // and the bridge UI consumes it via this module's getters. There is no
@@ -16,10 +16,10 @@ export function setConfig(cfg: BridgeConfig): BridgeConfig {
   // Precedence: new auth.{clientId,orgSlug} blocks win over legacy
   // top-level fields. Conflict throws so tenants notice at boot.
   if (cfg.clientId && cfg.auth?.clientId && cfg.clientId !== cfg.auth.clientId) {
-    throw new Error('@luxfi/bridge: conflicting clientId (top-level vs auth.clientId)')
+    throw new Error('@luxdao/bridge: conflicting clientId (top-level vs auth.clientId)')
   }
   if (cfg.iamOrg && cfg.auth?.orgSlug && cfg.iamOrg !== cfg.auth.orgSlug) {
-    throw new Error('@luxfi/bridge: conflicting org (iamOrg vs auth.orgSlug)')
+    throw new Error('@luxdao/bridge: conflicting org (iamOrg vs auth.orgSlug)')
   }
   current = cfg
   return cfg
@@ -33,7 +33,7 @@ export function setConfig(cfg: BridgeConfig): BridgeConfig {
  */
 export function getConfig(): BridgeConfig {
   if (!current) {
-    throw new Error('@luxfi/bridge: getConfig() called before mountBridge()')
+    throw new Error('@luxdao/bridge: getConfig() called before mountBridge()')
   }
   return current
 }

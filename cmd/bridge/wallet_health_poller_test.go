@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/mchain"
+	"lux.network/bridge/internal/mchain"
 )
 
 // stubLister is a minimal in-memory mchain.ReleaseWalletLister for

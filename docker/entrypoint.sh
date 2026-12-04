@@ -10,7 +10,7 @@
 #       value: "@zooai/brand"
 #
 # No ConfigMap, no inlined JSON. Just the package name.
-# The brand.json baked into the image (from @luxfi/brand) is the default.
+# The brand.json baked into the image (from @luxdao/brand) is the default.
 
 set -e
 

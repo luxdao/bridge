@@ -36,7 +36,7 @@ export default [
   },
   {
     title: 'Open Source',
-    href: 'https://github.com/luxfi',
+    href: 'https://github.com/luxdao',
   },
   {
     title: 'Launch Subnet',

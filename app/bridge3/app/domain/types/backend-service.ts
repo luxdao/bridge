@@ -1,4 +1,4 @@
-import type { Asset } from '@luxfi/core'
+import type { Asset } from '@luxdao/core'
 import type AppSettings from './app-settings'
 
 interface BackendService {

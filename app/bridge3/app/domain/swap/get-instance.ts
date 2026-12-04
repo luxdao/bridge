@@ -1,6 +1,6 @@
 import { enableStaticRendering } from 'mobx-react-lite'
 
-import type { Network } from '@luxfi/core'
+import type { Network } from '@luxdao/core'
 
 import type { AppSettings, SwapState } from '@/domain/types'
 import SwapStore from './store'

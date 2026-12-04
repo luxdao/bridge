@@ -55,7 +55,7 @@ fi
 echo ""
 echo "📊 Integration Summary"
 echo "====================="
-echo "✅ MPC library updated to use luxfi/threshold"
+echo "✅ MPC library updated to use lux.network/threshold"
 echo "✅ Bridge MPC service created with CGGMP21/FROST support"
 echo "✅ Docker compose setup ready for local testing"
 echo "✅ All components integrated and ready for E2E testing"

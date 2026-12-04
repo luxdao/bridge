@@ -3,7 +3,7 @@
 This document describes the Go-side daemon architecture of the Lux
 bridge for **operators** running validator / watcher / signer nodes.
 It is not an SDK reference. The only npm package consumers ever import
-is **`@luxfi/bridge`** — see that package's README for client usage.
+is **`@luxdao/bridge`** — see that package's README for client usage.
 
 The Go side is what an operator deploys to physically observe source
 chains, run the threshold-signature protocol, and submit relays to the
@@ -58,7 +58,7 @@ relay submission, backing attestation — is chain-agnostic.
 ## 2. Threshold-signature scheme
 
 The signer in `opnet-watcher/signer.go` is built on
-`github.com/luxfi/crypto/threshold` and supports three production
+`lux.network/crypto/threshold` and supports three production
 schemes selected per destination context:
 
 | Scheme | Curve | Use |
@@ -135,7 +135,7 @@ contract. The plugin contract is the only seam.
 
 ## 5. Public SDK boundary
 
-`@luxfi/bridge` (the npm package in `pkg/bridge/`) is the **only**
+`@luxdao/bridge` (the npm package in `pkg/bridge/`) is the **only**
 surface a downstream application is ever expected to import. The Go
 binaries here are operational infrastructure: an integrating
 application does not run `bridge` or `opnet-watcher` in-process — it

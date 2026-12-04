@@ -1,5 +1,5 @@
 {
-  "name": "@luxfi/bridge",
+  "name": "@luxdao/bridge",
   "version": "1.0.9",
   "description": "Lux Bridge SDK \u2014 embed bridge.lux.network into any host application",
   "publishConfig": {
@@ -38,7 +38,7 @@
   "license": "BSD-3-Clause",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/luxfi/bridge.git",
+    "url": "git+https://github.com/luxdao/bridge.git",
     "directory": "pkg/bridge"
   },
   "keywords": [
@@ -72,7 +72,7 @@
     "tc": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "lat": "npm show @luxfi/bridge version",
+    "lat": "npm show @luxdao/bridge version",
     "prepublishOnly": "node ../../scripts/assert-pnpm-publish.mjs && pnpm run build",
     "pub": "npm publish"
   },
@@ -87,7 +87,7 @@
     "@hanzogui/helpers": "^7.0.0",
     "@hanzogui/input": "^7.0.0",
     "@hanzogui/themes": "^7.0.0",
-    "@luxfi/threshold": "workspace:*",
+    "@luxdao/threshold": "workspace:*",
     "@tanstack/react-query": "5.100.14",
     "viem": "2.50.4",
     "wagmi": "3.6.15",

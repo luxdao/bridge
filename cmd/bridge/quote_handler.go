@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/luxfi/bridge/internal/bchain"
+	"lux.network/bridge/internal/bchain"
 	"github.com/zap-proto/zip"
 )
 

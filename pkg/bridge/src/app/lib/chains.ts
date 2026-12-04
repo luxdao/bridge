@@ -19,7 +19,7 @@ import { buildDefaultChains } from './registry'
 
 /**
  * Chain family — drives signer adaptor selection (wagmi for evm/lux,
- * @luxfi/threshold for non-EVM) and is shown as secondary text in the
+ * @luxdao/threshold for non-EVM) and is shown as secondary text in the
  * chain selector. `lux` is a sub-classification of `evm` (the Lux native
  * network is an EVM chain) but is kept distinct so teleporter-vs-vault
  * routing in `useTransfers` can branch on it without parsing internal_name.

@@ -1,4 +1,4 @@
-import { type Exchange } from '@luxfi/core'
+import { type Exchange } from '@luxdao/core'
 
 export default [
   {

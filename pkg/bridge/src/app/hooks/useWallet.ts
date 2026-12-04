@@ -10,7 +10,7 @@
 //     sole signer for the *user* leg of a bridge transfer. The SDK never
 //     touches the user's private key.
 //   - The bridge MPC cluster (`cfg.mpc`) signs the *bridge* leg via the
-//     `@luxfi/threshold` SDK — separate trust domain, separate signer.
+//     `@luxdao/threshold` SDK — separate trust domain, separate signer.
 //   - PQ-safe at the bridge boundary: even if the user's wallet uses
 //     classical secp256k1, the bridge-side signature can be post-quantum
 //     (Ringtail / Pulsar / Corona) because the two legs are independent.

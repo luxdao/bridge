@@ -1,4 +1,4 @@
-// Public types for the @luxfi/bridge SDK.
+// Public types for the @luxdao/bridge SDK.
 //
 // These types are part of the package's public API and follow semver. The
 // inlined bridge UI under `./app/` consumes them through `getConfig()`
@@ -37,7 +37,7 @@ export interface BrandConfig {
 /**
  * Auth (Hanzo IAM white-label) config block.
  *
- * Mirrors the `auth` prop accepted by `<Exchange>` in `@luxfi/exchange`, so
+ * Mirrors the `auth` prop accepted by `<Exchange>` in `@luxdao/exchange`, so
  * tenant apps wire identical OIDC config across products.
  */
 export interface BridgeAuthConfig {
@@ -347,7 +347,7 @@ export interface BridgeRpcConfig {
  *
  * `apiHost` and `env` are required; every other block is optional and
  * defaults to the unbranded Lux build. The optional blocks intentionally
- * mirror the `<Exchange>` prop set in `@luxfi/exchange` so tenants wire
+ * mirror the `<Exchange>` prop set in `@luxdao/exchange` so tenants wire
  * identical config across products.
  */
 export interface BridgeConfig {

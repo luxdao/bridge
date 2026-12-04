@@ -1,4 +1,4 @@
-import { type Exchange } from '@luxfi/core'
+import { type Exchange } from '@luxdao/core'
 
 // Devnet — no exchanges, all on-chain
 export default [] satisfies Exchange[]

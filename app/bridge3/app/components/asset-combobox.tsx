@@ -3,7 +3,7 @@ import React from 'react'
 import { Combobox, type ComboboxTriggerProps, type ListAdaptor } from '@hanzo/ui/primitives-common'
 import { cn } from '@hanzo/ui/util'
 
-import type { Asset } from '@luxfi/core'
+import type { Asset } from '@luxdao/core'
 
 const adaptor = {
   getValue:   (el: Asset): string => (el.asset),

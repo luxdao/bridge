@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/tokens"
+	"lux.network/bridge/internal/tokens"
 )
 
 // =============================================================================

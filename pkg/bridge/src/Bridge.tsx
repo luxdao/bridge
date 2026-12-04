@@ -1,9 +1,9 @@
-// <Bridge /> — React component entry for the @luxfi/bridge SDK.
+// <Bridge /> — React component entry for the @luxdao/bridge SDK.
 //
 // Downstream consumers that want fine-grained control over their React tree
 // import this component directly:
 //
-//   import { Bridge } from '@luxfi/bridge/Bridge'
+//   import { Bridge } from '@luxdao/bridge/Bridge'
 //   import { config } from './bridge.config'
 //
 //   function App() {
@@ -11,7 +11,7 @@
 //   }
 //
 // For declarative mounting (mounts into a DOM node, manages root, applies
-// brand metadata), prefer `mountBridge` from '@luxfi/bridge'.
+// brand metadata), prefer `mountBridge` from '@luxdao/bridge'.
 //
 // History: prior to Phase 1.5 this file lazy-imported `@luxbridge/app`. That
 // created a workspace cycle (tenant repos that re-exported the SDK could

@@ -1,6 +1,6 @@
 # bridge e2e
 
-Playwright smoke + multi-tenant specs for the `@luxfi/bridge` tenant SPA.
+Playwright smoke + multi-tenant specs for the `@luxdao/bridge` tenant SPA.
 
 One spec, four environments (`local` / `dev` / `test` / `main`). Mirrors the
 env-parametric pattern from the wider Lux e2e infra.

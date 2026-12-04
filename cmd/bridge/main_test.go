@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luxfi/bridge"
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/pkg/tenant"
+	"lux.network/bridge"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/pkg/tenant"
 )
 
 // Coverage for the small helpers in main.go. The main() function itself

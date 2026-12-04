@@ -8,7 +8,7 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/luxfi/bridge"
+	"lux.network/bridge"
 )
 
 // makeTestKey returns a deterministic 32-byte dev key for signing

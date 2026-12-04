@@ -1,7 +1,7 @@
-// BridgeApp — top-level inlined bridge UI for @luxfi/bridge.
+// BridgeApp — top-level inlined bridge UI for @luxdao/bridge.
 //
 // Previously this code shipped in the separate `@luxbridge/app` workspace
-// package, which created a runtime cycle: `@luxfi/bridge` lazy-imported
+// package, which created a runtime cycle: `@luxdao/bridge` lazy-imported
 // `@luxbridge/app`, and tenant repos (notably Phase 2's slimmed `app/bridge`)
 // then stubbed `@luxbridge/app` to a no-op `App` component to break the
 // build cycle — producing the blank-page bug Phase 1.5 fixes by inlining

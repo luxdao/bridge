@@ -3,7 +3,7 @@ import React from 'react'
 import { Button, Skeleton, LoadingSpinner, type ComboboxTriggerProps } from '@hanzo/ui/primitives-common'
 import { cn } from '@hanzo/ui/util'
 
-import type { Network } from '@luxfi/core'
+import type { Network } from '@luxdao/core'
 
 interface NetworkTriggerProps extends ComboboxTriggerProps<Network>{
   label: string

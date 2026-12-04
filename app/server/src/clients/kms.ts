@@ -2,7 +2,7 @@
 //
 // Replaces every env-var fallback in cosigners.fetchCosignerSecret and
 // every plaintext credential read in `domain/utila.ts`. Mirrors the
-// shape of github.com/luxfi/kms/pkg/* Go clients but speaks the same
+// shape of lux.network/kms/pkg/* Go clients but speaks the same
 // HTTP surface so a TS bridge backend and Go services interoperate
 // against one canonical KMS.
 //

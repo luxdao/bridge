@@ -35,11 +35,11 @@ Without `--backend`, proxied routes return `503 backend_unavailable`.
 ## Build the image
 
 ```
-docker build -f cmd/bridge/Dockerfile -t ghcr.io/luxfi/bridge:dev .
+docker build -f cmd/bridge/Dockerfile -t oci.hanzo.ai/luxdao/bridge:dev .
 ```
 
 The Dockerfile builds the UI from `app/bridge/` and embeds it into the Go binary. Final image is distroless (~25 MB).
 
 ## Migration plan
 
-The Node backend's `swaps`, `quote`, `rate`, `mpc-bridge`, `teleport-processor`, and `mpc-service` modules — plus the Prisma schema (`Network`, `Currency`, `Swap`, `Transaction`, `Quote`, `RpcNode`) — are next to port. Target storage is Hanzo Base (SQLite-embedded). MPC orchestration calls `github.com/luxfi/mpc` directly.
+The Node backend's `swaps`, `quote`, `rate`, `mpc-bridge`, `teleport-processor`, and `mpc-service` modules — plus the Prisma schema (`Network`, `Currency`, `Swap`, `Transaction`, `Quote`, `RpcNode`) — are next to port. Target storage is Hanzo Base (SQLite-embedded). MPC orchestration calls `lux.network/mpc` directly.

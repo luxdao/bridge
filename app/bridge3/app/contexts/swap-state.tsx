@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, type PropsWithChildren } from 'react'
 
-import type { Network } from '@luxfi/core'
+import type { Network } from '@luxdao/core'
 
 import type { SwapState, AppSettings } from '@/domain/types'
 import getInstance from '@/domain/swap/get-instance'

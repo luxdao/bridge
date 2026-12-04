@@ -1,5 +1,5 @@
 {
-  "name": "@luxfi/core",
+  "name": "@luxdao/core",
   "version": "10.0.7",
   "description": "Core types and shared utilities related to blockchain",
   "publishConfig": {
@@ -11,7 +11,7 @@
   "license": "BSD-3-Clause",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/luxfi/bridge.git",
+    "url": "git+https://github.com/luxdao/bridge.git",
     "directory": "pkg/core"
   },
   "keywords": [
@@ -19,7 +19,7 @@
     "luxdefi"
   ],
   "scripts": {
-    "lat": "npm show @luxfi/core version",
+    "lat": "npm show @luxdao/core version",
     "pub": "npm publish",
     "build": "tsc --project tsconfig.json && tsc --project tsconfig.cjs.json",
     "prepublishOnly": "npm run build"

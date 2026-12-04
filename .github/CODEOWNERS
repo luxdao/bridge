@@ -1,32 +1,32 @@
 # CODEOWNERS for Lux Bridge
 
 # Default owners for everything in the repo
-* @luxfi/bridge-maintainers
+* @luxdao/bridge-maintainers
 
 # MPC service owners
-/mpc-service/ @luxfi/mpc-maintainers @luxfi/security
+/mpc-service/ @luxdao/mpc-maintainers @luxdao/security
 
 # Smart contracts owners  
-/contracts/ @luxfi/smart-contracts @luxfi/security
+/contracts/ @luxdao/smart-contracts @luxdao/security
 
 # Frontend and UI owners
-/app/client/ @luxfi/frontend
-/app/ui/ @luxfi/frontend
-/ui-automation/ @luxfi/qa
+/app/client/ @luxdao/frontend
+/app/ui/ @luxdao/frontend
+/ui-automation/ @luxdao/qa
 
 # Backend server owners
-/app/server/ @luxfi/backend
+/app/server/ @luxdao/backend
 
 # DevOps and CI/CD
-/.github/ @luxfi/devops
-/docker/ @luxfi/devops
-/k8s/ @luxfi/devops
+/.github/ @luxdao/devops
+/docker/ @luxdao/devops
+/k8s/ @luxdao/devops
 
 # Documentation
-/docs/ @luxfi/docs
-/*.md @luxfi/docs
+/docs/ @luxdao/docs
+/*.md @luxdao/docs
 
 # Security-sensitive files
-/mpc-service/cmd/ @luxfi/security @luxfi/mpc-maintainers
-/contracts/bridges/ @luxfi/security @luxfi/smart-contracts
-/.env* @luxfi/security @luxfi/devops
+/mpc-service/cmd/ @luxdao/security @luxdao/mpc-maintainers
+/contracts/bridges/ @luxdao/security @luxdao/smart-contracts
+/.env* @luxdao/security @luxdao/devops

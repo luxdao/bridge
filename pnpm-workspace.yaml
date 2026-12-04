@@ -5,9 +5,9 @@ packages:
 
 catalog:
   '@hanzo/ui': 4.4.1
-  '@luxfi/core': 10.0.0
-  '@luxfi/ui': 5.5.1
-  '@luxfi/data': 1.0.9
+  '@luxdao/core': 10.0.0
+  '@luxdao/ui': 5.5.1
+  '@luxdao/data': 1.0.9
   '@types/node': 20.14.15
   '@types/react': 18.3.12
   '@types/react-dom': 18.3.1

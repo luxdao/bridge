@@ -20,7 +20,7 @@ const defaults: Brand = {
   legalEntity: 'Lux Industries Inc.',
   appDomain: 'bridge.lux.network',
   twitter: 'https://x.com/luxfi',
-  github: 'https://github.com/luxfi',
+  github: 'https://github.com/luxdao',
   discord: 'https://discord.gg/lux',
   logoUrl: '/favicon.ico',
   faviconUrl: '/favicon.ico',

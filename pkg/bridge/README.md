@@ -1,4 +1,4 @@
-# @luxfi/bridge
+# @luxdao/bridge
 
 The canonical Lux Bridge SDK. Embed bridge.lux.network into any host
 application — Lux, Hanzo, Zoo, or any other downstream brand.
@@ -6,13 +6,13 @@ application — Lux, Hanzo, Zoo, or any other downstream brand.
 ## Install
 
 ```bash
-pnpm add @luxfi/bridge react react-dom
+pnpm add @luxdao/bridge react react-dom
 ```
 
 ## Quick start
 
 ```ts
-import { mountBridge } from '@luxfi/bridge'
+import { mountBridge } from '@luxdao/bridge'
 
 mountBridge({
   config: {
@@ -35,12 +35,12 @@ The SDK mounts into `#bridge-root` by default — drop one in your HTML:
 
 ## Full tenant example
 
-Bridge mirrors the `<Exchange>` prop surface from `@luxfi/exchange`, so a
+Bridge mirrors the `<Exchange>` prop surface from `@luxdao/exchange`, so a
 tenant wires identical auth / KMS / wallet / MPC config across both
 products:
 
 ```ts
-import { mountBridge } from '@luxfi/bridge'
+import { mountBridge } from '@luxdao/bridge'
 
 mountBridge({
   config: {
@@ -94,8 +94,8 @@ back to its declarative defaults.
 If you prefer to manage your own React tree, import the component:
 
 ```tsx
-import { Bridge } from '@luxfi/bridge'
-import type { BridgeConfig } from '@luxfi/bridge'
+import { Bridge } from '@luxdao/bridge'
+import type { BridgeConfig } from '@luxdao/bridge'
 
 const config: BridgeConfig = {
   apiHost: 'https://api.bridge.lux.network',
@@ -176,12 +176,12 @@ export function App() {
 
 ## Architecture
 
-`@luxfi/bridge` is the only package consumers import. The bridge UI is
+`@luxdao/bridge` is the only package consumers import. The bridge UI is
 inlined under `src/app/` — no workspace cycle, no lazy import of sibling
 packages.
 
 ```
-@luxfi/bridge          (this package — public SDK)
+@luxdao/bridge          (this package — public SDK)
 ├── src/Bridge.tsx     (React entry — renders BridgeApp inline)
 ├── src/mount.ts       (declarative mountBridge() entry)
 ├── src/config.ts      (BridgeConfig getter / setter)

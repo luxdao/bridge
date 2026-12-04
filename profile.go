@@ -4,7 +4,7 @@
 // Package bridge — the top-level Lux bridge / teleport audit gate.
 //
 // This file is the canonical home for BridgeProfile in the bridge module.
-// It mirrors github.com/luxfi/consensus/config.BridgeProfile so bridge-layer
+// It mirrors lux.network/consensus/config.BridgeProfile so bridge-layer
 // callers (cmd/bridge, opnet-watcher, app/server, teleport relays) can pin a
 // posture without taking the consensus dependency.
 //
@@ -41,7 +41,7 @@ import (
 )
 
 // BridgeProfileID is the wire byte that identifies a bridge profile.
-// The values MUST match github.com/luxfi/consensus/config.BridgeProfileID;
+// The values MUST match lux.network/consensus/config.BridgeProfileID;
 // the two enums are kept in lockstep by the audit-gate test in this file.
 type BridgeProfileID uint32
 
@@ -91,7 +91,7 @@ const (
 	HashSuiteSHA3NIST = "sha3-nist"
 )
 
-// BridgeProfile mirrors github.com/luxfi/consensus/config.BridgeProfile
+// BridgeProfile mirrors lux.network/consensus/config.BridgeProfile
 // for use at the bridge-package layer. See the consensus package for
 // the canonical definition + validation logic.
 type BridgeProfile struct {

@@ -30,9 +30,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/luxfi/bridge"
-	"github.com/luxfi/bridge/opnet-watcher/plugins"
-	"github.com/luxfi/crypto/threshold"
+	"lux.network/bridge"
+	"lux.network/bridge/opnet-watcher/plugins"
+	"lux.network/crypto/threshold"
 )
 
 func main() {

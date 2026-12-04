@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	zapdb "github.com/luxfi/zapdb"
+	zapdb "lux.network/zapdb"
 )
 
-// zap_store.go: durable SwapStore implementation backed by luxfi/zapdb
+// zap_store.go: durable SwapStore implementation backed by lux.network/zapdb
 // (the Lux-ecosystem fork of Badger v4). Replaces InMemoryStore for
 // production deployments — a pod restart no longer drops in-flight
 // swap state.

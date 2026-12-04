@@ -29,7 +29,7 @@ updates:
       - "dependencies"
       - "javascript"
     reviewers:
-      - "luxfi/bridge-maintainers"
+      - "lux.network/bridge-maintainers"
     
   # Enable version updates for Go modules  
   - package-ecosystem: "gomod"
@@ -42,7 +42,7 @@ updates:
     groups:
       lux-dependencies:
         patterns:
-          - "github.com/luxfi/*"
+          - "lux.network/*"
       infrastructure:
         patterns:
           - "github.com/nats-io/*"
@@ -54,7 +54,7 @@ updates:
       - "dependencies"
       - "go"
     reviewers:
-      - "luxfi/mpc-maintainers"
+      - "lux.network/mpc-maintainers"
 
   # Enable version updates for GitHub Actions
   - package-ecosystem: "github-actions"
@@ -71,7 +71,7 @@ updates:
       - "dependencies"
       - "github-actions"
     reviewers:
-      - "luxfi/devops"
+      - "lux.network/devops"
 
   # Enable version updates for Docker
   - package-ecosystem: "docker"
@@ -87,7 +87,7 @@ updates:
       - "dependencies"
       - "docker"
     reviewers:
-      - "luxfi/devops"
+      - "lux.network/devops"
 
   # Enable security updates
   - package-ecosystem: "npm"
@@ -105,6 +105,6 @@ updates:
       - "security"
       - "dependencies"
     reviewers:
-      - "luxfi/security"
+      - "lux.network/security"
     pull-request-branch-name:
       separator: "-"

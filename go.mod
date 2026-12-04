@@ -1,4 +1,4 @@
-module github.com/luxfi/bridge
+module lux.network/bridge
 
 go 1.26.5
 
@@ -8,8 +8,8 @@ require (
 	github.com/btcsuite/btcd/chaincfg/chainhash v1.2.0
 	github.com/gagliardetto/binary v0.8.0
 	github.com/gagliardetto/solana-go v1.20.0
-	github.com/luxfi/log v1.4.3
-	github.com/luxfi/zapdb v1.8.0
+	lux.network/log v1.6.4
+	lux.network/zapdb v1.10.8
 	github.com/rubblelabs/ripple v0.0.0-20240324121851-6816ca31ba51
 	github.com/xssnick/tonutils-go v1.17.2
 	github.com/zap-proto/fiber/v3 v3.2.1
@@ -48,7 +48,7 @@ require (
 	github.com/klauspost/cpuid/v2 v2.2.11 // indirect
 	github.com/klauspost/crc32 v1.3.0 // indirect
 	github.com/logrusorgru/aurora v2.0.3+incompatible // indirect
-	github.com/luxfi/age v1.4.0 // indirect
+	lux.network/age v1.6.1 // indirect
 	github.com/mattn/go-colorable v0.1.14 // indirect
 	github.com/mattn/go-isatty v0.0.21 // indirect
 	github.com/minio/crc64nvme v1.1.1 // indirect

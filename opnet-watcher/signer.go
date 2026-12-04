@@ -9,14 +9,14 @@ import (
 	"fmt"
 	"math/big"
 
-	"github.com/luxfi/bridge"
-	"github.com/luxfi/crypto"
-	"github.com/luxfi/crypto/secp256k1"
-	"github.com/luxfi/crypto/threshold"
+	"lux.network/bridge"
+	"lux.network/crypto"
+	"lux.network/crypto/secp256k1"
+	"lux.network/crypto/threshold"
 
 	// Register threshold schemes at init time.
-	_ "github.com/luxfi/crypto/cggmp21"
-	_ "github.com/luxfi/threshold/scheme/bls"
+	_ "lux.network/crypto/cggmp21"
+	_ "lux.network/threshold/scheme/bls"
 )
 
 // Signer produces threshold ECDSA signatures over Teleporter-compatible proof hashes.
@@ -28,7 +28,7 @@ import (
 // For Bitcoin/OP_NET Taproot operations, FROST (Schnorr threshold) should be
 // used instead — see threshold.SchemeFROST.
 //
-// Supported schemes via github.com/luxfi/crypto/threshold:
+// Supported schemes via lux.network/crypto/threshold:
 //   - SchemeCMP (CGGMP21): threshold ECDSA on secp256k1 — for EVM chains
 //   - SchemeFROST: threshold Schnorr — for Bitcoin Taproot
 //   - SchemeBLS: BLS12-381 threshold — for Lux Warp internal

@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/bridge/internal/bchain"
+	"lux.network/bridge/internal/bchain"
 )
 
 // resync_swaps.go: reconcile the local swap cache against authoritative

@@ -1,4 +1,4 @@
-import { SwapStatus } from "@luxfi/core"
+import { SwapStatus } from "@luxdao/core"
 import { JsonRpcProvider } from "ethers"
 
 import logger from "@/logger"

@@ -1,6 +1,6 @@
 import { reaction } from 'mobx'
 
-import type { Network, NetworkType } from '@luxfi/core'
+import type { Network, NetworkType } from '@luxdao/core'
 import type { SwapState, Bridge } from '@/domain/types'
 
 const matchesRoute = (bridge: Bridge, t: NetworkType): boolean => (

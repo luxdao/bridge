@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/broadcast"
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/broadcast"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // =============================================================================

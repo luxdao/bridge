@@ -14,15 +14,15 @@ This binary replaces the legacy `bridge-server` (Express + Prisma) and
 | Aspect          | Value                                              |
 |-----------------|----------------------------------------------------|
 | Binary          | `cmd/bridge`                                       |
-| Image           | `ghcr.io/luxfi/bridge:<tag>`                       |
+| Image           | `oci.hanzo.ai/luxdao/bridge:<tag>`                       |
 | Listen port     | `:8080` (HTTP)                                     |
 | Operator port   | `:8081` (HTTP, not published by the Ingress)       |
 | Health endpoint | `GET /health` (200 JSON)                           |
 | Config file     | `/etc/bridge/networks.yaml`                        |
 | Data directory  | `/var/lib/lux-bridge` (zapdb / Lux Badger v4)      |
-| Logger          | `luxfi/log` (JSON, one line per event)             |
+| Logger          | `lux.network/log` (JSON, one line per event)             |
 | HTTP framework  | `hanzoai/zip` on Fiber v3 / fasthttp                |
-| Swap store      | `luxfi/zapdb` (embedded KV, exclusive dir lock)    |
+| Swap store      | `lux.network/zapdb` (embedded KV, exclusive dir lock)    |
 
 Routes:
 
@@ -84,16 +84,16 @@ Build from the repo root (build context must include the pnpm workspace):
 docker build \
   -f cmd/bridge/Dockerfile \
   --build-arg VERSION=$(git rev-parse --short HEAD) \
-  -t ghcr.io/luxfi/bridge:$(git rev-parse --short HEAD) \
-  -t ghcr.io/luxfi/bridge:latest \
+  -t oci.hanzo.ai/luxdao/bridge:$(git rev-parse --short HEAD) \
+  -t oci.hanzo.ai/luxdao/bridge:latest \
   .
 ```
 
 Push:
 
 ```bash
-docker push ghcr.io/luxfi/bridge:$(git rev-parse --short HEAD)
-docker push ghcr.io/luxfi/bridge:latest
+docker push oci.hanzo.ai/luxdao/bridge:$(git rev-parse --short HEAD)
+docker push oci.hanzo.ai/luxdao/bridge:latest
 ```
 
 ---
@@ -127,7 +127,7 @@ The manifest creates: `ConfigMap/lux-bridge-config`, `Deployment/lux-bridge`,
 ```bash
 # Pin a specific tag (do not run on :latest in prod)
 kubectl -n lux-bridge set image deployment/lux-bridge \
-  bridge=ghcr.io/luxfi/bridge:<git-sha>
+  bridge=oci.hanzo.ai/luxdao/bridge:<git-sha>
 
 # Watch the rollout
 kubectl -n lux-bridge rollout status deployment/lux-bridge --watch
@@ -273,7 +273,7 @@ Use the driver stats blocks to spot misbehavior:
 
 ### Logs
 
-JSON one-line-per-event via `luxfi/log`. Stream:
+JSON one-line-per-event via `lux.network/log`. Stream:
 
 ```bash
 kubectl -n lux-bridge logs -f deployment/lux-bridge | jq -c
@@ -426,7 +426,7 @@ The swap store (`internal SwapStore` interface) has two implementations:
 
 - **`InMemoryStore`** — used when `BRIDGE_DATA_DIR` is empty. Concurrency-safe,
   zero ops cost, but every restart drops in-flight swap state. Dev only.
-- **`ZapStore`** — used when `BRIDGE_DATA_DIR` is set. Backed by `luxfi/zapdb`
+- **`ZapStore`** — used when `BRIDGE_DATA_DIR` is set. Backed by `lux.network/zapdb`
   (Lux-flavored Badger v4). LSM-tree KV with WAL durability, atomic
   `db.Update` transactions, MVCC concurrency control. Takes an exclusive
   directory lock — only one bridge pod can hold the data dir at a time.
