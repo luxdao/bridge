@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -136,16 +137,25 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// kmsTokenPath is the mounted service account token path for KMS authentication.
+// Declared as a var so unit tests can point at a temporary token file.
+var kmsTokenPath = "/var/run/secrets/hanzo/kms-token"
+
+// kmsSecretURL builds the canonical /v1/kms/<keyPath> endpoint URL.
+func kmsSecretURL(endpoint, keyPath string) string {
+	return strings.TrimRight(endpoint, "/") + "/v1/kms/" + strings.TrimLeft(keyPath, "/")
+}
+
 // LoadKeyShareFromKMS fetches threshold key share and group key from KMS.
 // Returns (shareBytes, groupKeyBytes, error).
 func LoadKeyShareFromKMS(endpoint, keyPath string) ([]byte, []byte, error) {
-	url := endpoint + "/v1/secrets/" + keyPath
+	url := kmsSecretURL(endpoint, keyPath)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, nil, fmt.Errorf("kms request: %w", err)
 	}
 	// KMS auth via service account token mounted at well-known path.
-	tokenBytes, err := os.ReadFile("/var/run/secrets/hanzo/kms-token")
+	tokenBytes, err := os.ReadFile(kmsTokenPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("kms auth token: %w", err)
 	}

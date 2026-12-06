@@ -11,8 +11,8 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Stub useNetworks to return the bundled defaults synchronously. This
-// keeps the fetch counter focused on /api/quote (the surface under test)
-// — without the stub, useNetworks fires a /api/networks request on mount
+// keeps the fetch counter focused on /v1/bridge/quote (the surface under test)
+// — without the stub, useNetworks fires a /v1/bridge/networks request on mount
 // and the test's single-response mock would account for it ahead of the
 // quote call.
 vi.mock('../app/hooks/useNetworks', async () => {
@@ -174,7 +174,7 @@ describe('useSwap', () => {
     expect(result.current.backendDegraded).toBe(false)
   })
 
-  it('marks backendDegraded on HTTP 503 /api/quote and recovers on retryQuote()', async () => {
+  it('marks backendDegraded on HTTP 503 /v1/bridge/quote and recovers on retryQuote()', async () => {
     mockOnce(
       {
         error: 'backend_unavailable',
@@ -192,6 +192,9 @@ describe('useSwap', () => {
     await waitFor(() => expect(result.current.backendDegraded).toBe(true), {
       timeout: 1_000,
     })
+    const firstUrl = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string
+    expect(firstUrl).toContain('/v1/bridge/quote?')
+    expect(firstUrl).not.toContain('/api/quote')
     expect(result.current.quoteError).toContain('HTTP 503')
     expect(result.current.quoteError).not.toContain('backend_unavailable')
 

@@ -61,7 +61,7 @@ describe('chainIdToInternalName', () => {
 })
 
 describe('fetchQuote', () => {
-  it('hits /api/quote with correct query params and unwraps data.quote', async () => {
+  it('hits /v1/bridge/quote with correct query params and unwraps data.quote', async () => {
     const body = {
       data: {
         quote: {
@@ -92,7 +92,8 @@ describe('fetchQuote', () => {
     expect(q.min_receive_amount).toBe(97.3)
     expect(global.fetch).toHaveBeenCalledTimes(1)
     const calledUrl = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string
-    expect(calledUrl).toContain('/api/quote?')
+    expect(calledUrl).toContain('/v1/bridge/quote?')
+    expect(calledUrl).not.toContain('/api/quote')
     expect(calledUrl).toContain('source_network=LUX_MAINNET')
     expect(calledUrl).toContain('source_token=LUX')
     expect(calledUrl).toContain('amount=100')
@@ -129,7 +130,7 @@ describe('fetchQuote', () => {
 })
 
 describe('createSwap', () => {
-  it('POSTs to /api/swaps with snake_case body + Idempotency-Key header', async () => {
+  it('POSTs to /v1/bridge/swaps with snake_case body + Idempotency-Key header', async () => {
     global.fetch = mockFetch({
       body: { data: { id: 'swap_123', status: 'pending' } },
     })
@@ -149,6 +150,9 @@ describe('createSwap', () => {
       { idempotencyKey: 'key-abc' },
     )
     expect(swap.id).toBe('swap_123')
+    const calledUrl = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string
+    expect(calledUrl).toMatch(/\/v1\/bridge\/swaps$/)
+    expect(calledUrl).not.toContain('/api/swaps')
     const init = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit
     expect(init.method).toBe('POST')
     expect(init.headers).toMatchObject({
@@ -184,18 +188,19 @@ describe('createSwap', () => {
 })
 
 describe('getSwap', () => {
-  it('GETs /api/swaps/:id and unwraps data', async () => {
+  it('GETs /v1/bridge/swaps/:id and unwraps data', async () => {
     global.fetch = mockFetch({ body: { data: { id: 'x', status: 'completed' } } })
     const swap = await getSwap(API_HOST, 'x')
     expect(swap.status).toBe('completed')
     const calledUrl = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string
-    expect(calledUrl).toMatch(/\/api\/swaps\/x$/)
+    expect(calledUrl).toMatch(/\/v1\/bridge\/swaps\/x$/)
+    expect(calledUrl).not.toContain('/api/swaps')
   })
 
   it('encodes the swap id', async () => {
     global.fetch = mockFetch({ body: { data: { id: 'x', status: 'ok' } } })
     await getSwap(API_HOST, 'swap/with/slashes')
     const calledUrl = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string
-    expect(calledUrl).toContain('/api/swaps/swap%2Fwith%2Fslashes')
+    expect(calledUrl).toContain('/v1/bridge/swaps/swap%2Fwith%2Fslashes')
   })
 })

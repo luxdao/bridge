@@ -1,4 +1,4 @@
-// Network mapper — translates `bridge-api.lux.network/api/networks`
+// Network mapper — translates `bridge-api.lux.network/v1/bridge/networks`
 // response shapes into the SDK's `Chain` / `Asset` interfaces.
 //
 // Pure functions, no React, no side effects. Tested by `useNetworks`
@@ -12,7 +12,7 @@ import { ASSET_LOGOS, CHAIN_LOGOS } from './logos'
 import type { Chain, ChainFamily } from './chains'
 
 // ---------------------------------------------------------------------------
-// API shapes (subset of bridge-api.lux.network /api/networks response)
+// API shapes (subset of bridge-api.lux.network /v1/bridge/networks response)
 // ---------------------------------------------------------------------------
 
 export interface ApiCurrency {
@@ -176,7 +176,7 @@ export function mapAsset(
 }
 
 /**
- * Bulk transform an /api/networks response into the SDK's flat
+ * Bulk transform a /v1/bridge/networks response into the SDK's flat
  * (chains[], assets[]) shape.
  *
  * Filters:

@@ -76,7 +76,7 @@ try {
     // Observed in lux-bridge as a restart every few minutes. Health is
     // infrastructure asking whether the process is alive; rate-limiting the
     // answer only teaches the platform to kill it.
-    skip: (req) => req.path === '/health',
+    skip: (req) => req.path === '/health' || req.path === '/healthz' || req.path === '/readyz',
   }))
   app.use(express.urlencoded({ extended: true }))
 
@@ -108,16 +108,35 @@ try {
       (req as any).rawBody = buf.toString('utf8')
     },
   }))
-  // Add all routes
-  app.use("/api/swaps", swaps)
-  app.use("/api/explorer", explorer)
-  app.use("/api/settings", settings)
-  app.use("/api/tokens", tokens)
-  app.use("/api/limits", limits)
-  app.use("/api/quote", quote)
-  app.use("/api/rate", rate)
-  app.use("/api/networks", networks)
-  app.use("/api/exchanges", exchanges)
+  // Canonical /v1/bridge/* routes.
+  app.use("/v1/bridge/swaps", swaps)
+  app.use("/v1/bridge/explorer", explorer)
+  app.use("/v1/bridge/settings", settings)
+  app.use("/v1/bridge/tokens", tokens)
+  app.use("/v1/bridge/limits", limits)
+  app.use("/v1/bridge/quote", quote)
+  app.use("/v1/bridge/rate", rate)
+  app.use("/v1/bridge/networks", networks)
+  app.use("/v1/bridge/exchanges", exchanges)
+
+  // Wave 1 zero-downtime transition compatibility adapters (scheduled for Wave 3 retirement).
+  const deprecatedCompat = (successor: string, router: express.Router) => [
+    (_req: Request, res: Response, next: NextFunction) => {
+      res.setHeader("Deprecation", "true")
+      res.setHeader("Link", `<${successor}>; rel="successor-version"`)
+      next()
+    },
+    router,
+  ]
+  app.use("/api/swaps", ...deprecatedCompat("/v1/bridge/swaps", swaps))
+  app.use("/api/explorer", ...deprecatedCompat("/v1/bridge/explorer", explorer))
+  app.use("/api/settings", ...deprecatedCompat("/v1/bridge/settings", settings))
+  app.use("/api/tokens", ...deprecatedCompat("/v1/bridge/tokens", tokens))
+  app.use("/api/limits", ...deprecatedCompat("/v1/bridge/limits", limits))
+  app.use("/api/quote", ...deprecatedCompat("/v1/bridge/quote", quote))
+  app.use("/api/rate", ...deprecatedCompat("/v1/bridge/rate", rate))
+  app.use("/api/networks", ...deprecatedCompat("/v1/bridge/networks", networks))
+  app.use("/api/exchanges", ...deprecatedCompat("/v1/bridge/exchanges", exchanges))
 
   // Root endpoint — proper health check, no internal details
   app.get("/", (req: Request, res: Response) => {
@@ -128,10 +147,10 @@ try {
     })
   })
 
-  // Health endpoint — bridge plus optional MPC status. Never fails the
-  // probe when MPC is unconfigured (standalone mode); just reports
+  // Operational health & readiness endpoints — bridge plus optional MPC status.
+  // Never fails the probe when MPC is unconfigured (standalone mode); just reports
   // mpc.standalone=true.
-  app.get("/health", async (req: Request, res: Response) => {
+  const healthHandler = async (_req: Request, res: Response) => {
     try {
       const mpcStatus = await bridgeMPC.getHealthStatus()
       res.json({
@@ -146,7 +165,10 @@ try {
         timestamp: new Date().toISOString(),
       })
     }
-  })
+  }
+  app.get("/healthz", healthHandler)
+  app.get("/readyz", healthHandler)
+  app.get("/health", healthHandler)
 
   // Add a 404 handler for unmatched routes
   app.use((req, res) => {

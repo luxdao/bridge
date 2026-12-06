@@ -1,7 +1,7 @@
 // Copyright (C) 2019-2025, Lux Industries, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 //
-// useTransfers POSTs to /api/swaps then polls /api/swaps/:id. We mock
+// useTransfers POSTs to /v1/bridge/swaps then polls /v1/bridge/swaps/:id. We mock
 // wagmi's useAccount + the fetch surface to drive each scenario.
 
 import { act, renderHook, waitFor } from '@testing-library/react'
@@ -26,8 +26,8 @@ vi.mock('wagmi', () => ({
 }))
 
 // Stub useNetworks to return the bundled static defaults so the test's
-// fetch matcher only sees /api/swaps + /api/swaps/:id (not the
-// /api/networks call useNetworks would otherwise fire on mount).
+// fetch matcher only sees /v1/bridge/swaps + /v1/bridge/swaps/:id (not the
+// /v1/bridge/networks call useNetworks would otherwise fire on mount).
 vi.mock('../app/hooks/useNetworks', async () => {
   const { DEFAULT_CHAINS } = await import('../app/lib/chains')
   const { DEFAULT_ASSETS } = await import('../app/lib/assets')
@@ -88,15 +88,15 @@ afterEach(() => {
 })
 
 describe('useTransfers', () => {
-  it('initiate() POSTs to /api/swaps with snake_case + idempotency key', async () => {
+  it('initiate() POSTs to /v1/bridge/swaps with snake_case + idempotency key', async () => {
     let serverStatus = 'pending'
     global.fetch = fetchMatcher([
       [
-        /\/api\/swaps$/,
+        /\/v1\/bridge\/swaps$/,
         { data: { id: 'swap_abc', status: 'pending' } },
       ],
       [
-        /\/api\/swaps\/swap_abc/,
+        /\/v1\/bridge\/swaps\/swap_abc/,
         () => ({ data: { id: 'swap_abc', status: serverStatus } }),
       ],
     ])
@@ -121,7 +121,7 @@ describe('useTransfers', () => {
 
     // Verify the POST shape.
     const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls
-    const post = calls.find((c) => /\/api\/swaps$/.test(c[0] as string))
+    const post = calls.find((c) => /\/v1\/bridge\/swaps$/.test(c[0] as string))
     expect(post).toBeDefined()
     const init = post?.[1] as RequestInit
     expect(init?.method).toBe('POST')
@@ -208,7 +208,7 @@ describe('useTransfers', () => {
     it('pops the wallet for EVM native source with deposit_address envelope', async () => {
       global.fetch = fetchMatcher([
         [
-          /\/api\/swaps$/,
+          /\/v1\/bridge\/swaps$/,
           {
             data: {
               id: 'swap_auto',
@@ -218,7 +218,7 @@ describe('useTransfers', () => {
             },
           },
         ],
-        [/\/api\/swaps\//, { data: { id: 'swap_auto', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_auto', status: 'pending' } }],
       ])
 
       const { result } = renderHook(() => useTransfers())
@@ -248,7 +248,7 @@ describe('useTransfers', () => {
     it('skips the popup for non-EVM source chains (BTC)', async () => {
       global.fetch = fetchMatcher([
         [
-          /\/api\/swaps$/,
+          /\/v1\/bridge\/swaps$/,
           {
             data: {
               id: 'swap_btc',
@@ -257,7 +257,7 @@ describe('useTransfers', () => {
             },
           },
         ],
-        [/\/api\/swaps\//, { data: { id: 'swap_btc', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_btc', status: 'pending' } }],
       ])
       const { result } = renderHook(() => useTransfers())
       await act(async () => {
@@ -279,7 +279,7 @@ describe('useTransfers', () => {
       )
       global.fetch = fetchMatcher([
         [
-          /\/api\/swaps$/,
+          /\/v1\/bridge\/swaps$/,
           {
             data: {
               id: 'swap_reject',
@@ -288,7 +288,7 @@ describe('useTransfers', () => {
             },
           },
         ],
-        [/\/api\/swaps\//, { data: { id: 'swap_reject', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_reject', status: 'pending' } }],
       ])
       const { result } = renderHook(() => useTransfers())
       await act(async () => {
@@ -313,7 +313,7 @@ describe('useTransfers', () => {
       // writeContractAsync with transfer(deposit, parseUnits(amount, 6)).
       global.fetch = fetchMatcher([
         [
-          /\/api\/swaps$/,
+          /\/v1\/bridge\/swaps$/,
           {
             data: {
               id: 'swap_erc20',
@@ -322,7 +322,7 @@ describe('useTransfers', () => {
             },
           },
         ],
-        [/\/api\/swaps\//, { data: { id: 'swap_erc20', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_erc20', status: 'pending' } }],
       ])
       const { result } = renderHook(() => useTransfers())
       await act(async () => {
@@ -362,7 +362,7 @@ describe('useTransfers', () => {
       )
       global.fetch = fetchMatcher([
         [
-          /\/api\/swaps$/,
+          /\/v1\/bridge\/swaps$/,
           {
             data: {
               id: 'swap_erc20_rej',
@@ -371,7 +371,7 @@ describe('useTransfers', () => {
             },
           },
         ],
-        [/\/api\/swaps\//, { data: { id: 'swap_erc20_rej', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_erc20_rej', status: 'pending' } }],
       ])
       const { result } = renderHook(() => useTransfers())
       await act(async () => {
@@ -394,7 +394,7 @@ describe('useTransfers', () => {
       )
       global.fetch = fetchMatcher([
         [
-          /\/api\/swaps$/,
+          /\/v1\/bridge\/swaps$/,
           {
             data: {
               id: 'swap_chain_rej',
@@ -403,7 +403,7 @@ describe('useTransfers', () => {
             },
           },
         ],
-        [/\/api\/swaps\//, { data: { id: 'swap_chain_rej', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_chain_rej', status: 'pending' } }],
       ])
       const { result } = renderHook(() => useTransfers())
       await act(async () => {
@@ -426,8 +426,8 @@ describe('useTransfers', () => {
     it('skips the popup when no deposit_address comes back', async () => {
       global.fetch = fetchMatcher([
         // No deposit_address field at all — server didn't issue one.
-        [/\/api\/swaps$/, { data: { id: 'swap_nodep', status: 'pending' } }],
-        [/\/api\/swaps\//, { data: { id: 'swap_nodep', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_nodep', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_nodep', status: 'pending' } }],
       ])
       const { result } = renderHook(() => useTransfers())
       await act(async () => {
@@ -451,7 +451,7 @@ describe('useTransfers', () => {
   // The bridge backend writes a human-readable transient error to
   // `last_error` on the swap record whenever the broadcast or signing
   // leg fails recoverably (insufficient funds, RPC gateway flake,
-  // etc.). The SPA polls /api/swaps/:id, mirrors that field to
+  // etc.). The SPA polls /v1/bridge/swaps/:id, mirrors that field to
   // Transfer.lastError, and TransferStatus renders it as a warning
   // banner — distinct from `Transfer.error` (terminal failure).
 
@@ -462,9 +462,9 @@ describe('useTransfers', () => {
         refund_tx_hash: undefined as string | undefined,
       }
       global.fetch = fetchMatcher([
-        [/\/api\/swaps$/, { data: { id: 'swap_refunded', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_refunded', status: 'pending' } }],
         [
-          /\/api\/swaps\//,
+          /\/v1\/bridge\/swaps\//,
           () => ({
             data: {
               id: 'swap_refunded',
@@ -523,9 +523,9 @@ describe('useTransfers', () => {
       let lastErr: string | null =
         'Insufficient funds in release address — fund the MPC address with destination-chain gas tokens'
       global.fetch = fetchMatcher([
-        [/\/api\/swaps$/, { data: { id: 'swap_lerr', status: 'pending' } }],
+        [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_lerr', status: 'pending' } }],
         [
-          /\/api\/swaps\//,
+          /\/v1\/bridge\/swaps\//,
           () => ({
             data: {
               id: 'swap_lerr',
@@ -571,8 +571,8 @@ describe('useTransfers', () => {
 
   it('clear() removes all transfers and aborts polling', async () => {
     global.fetch = fetchMatcher([
-      [/\/api\/swaps$/, { data: { id: 'swap_y', status: 'pending' } }],
-      [/\/api\/swaps\//, { data: { id: 'swap_y', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_y', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_y', status: 'pending' } }],
     ])
     const { result } = renderHook(() => useTransfers())
     await act(async () => {

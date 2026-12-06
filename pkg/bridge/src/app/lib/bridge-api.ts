@@ -107,13 +107,13 @@ function resolveApiBase(apiHost: string): string {
   return 'http://localhost'
 }
 
-/** GET `/api/quote?source_network=…` — REST transport. */
+/** GET `/v1/bridge/quote?source_network=…` — REST transport. */
 async function fetchQuoteViaRest(
   apiHost: string,
   params: QuoteParams,
   signal?: AbortSignal,
 ): Promise<ServerQuote> {
-  const url = new URL('/api/quote', resolveApiBase(apiHost))
+  const url = new URL('/v1/bridge/quote', resolveApiBase(apiHost))
   url.searchParams.set('source_network', params.sourceNetwork)
   url.searchParams.set('source_token', params.sourceToken)
   url.searchParams.set('destination_network', params.destinationNetwork)
@@ -241,7 +241,7 @@ export type CosignerIntent =
       scheme?: 'ckks' | 'bgv' | 'bfv'
     }
 
-/** POST `/api/swaps` payload (also used as input to the RPC submitBridgeRequest). */
+/** POST `/v1/bridge/swaps` payload (also used as input to the RPC submitBridgeRequest). */
 export interface CreateSwapParams {
   amount: number
   sourceNetwork: string
@@ -304,13 +304,13 @@ export interface ServerSwap {
   [k: string]: unknown
 }
 
-/** POST `/api/swaps` — REST transport. */
+/** POST `/v1/bridge/swaps` — REST transport. */
 async function createSwapViaRest(
   apiHost: string,
   params: CreateSwapParams,
   opts: { idempotencyKey?: string; signal?: AbortSignal } = {},
 ): Promise<ServerSwap> {
-  const url = new URL('/api/swaps', resolveApiBase(apiHost))
+  const url = new URL('/v1/bridge/swaps', resolveApiBase(apiHost))
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
 
@@ -394,13 +394,13 @@ export async function createSwap(
   return createSwapViaRest(apiHost, params, opts)
 }
 
-/** GET `/api/swaps/:id` — REST transport. */
+/** GET `/v1/bridge/swaps/:id` — REST transport. */
 async function getSwapViaRest(
   apiHost: string,
   swapId: string,
   signal?: AbortSignal,
 ): Promise<ServerSwap> {
-  const url = new URL(`/api/swaps/${encodeURIComponent(swapId)}`, resolveApiBase(apiHost))
+  const url = new URL(`/v1/bridge/swaps/${encodeURIComponent(swapId)}`, resolveApiBase(apiHost))
   const resp = await fetch(url.toString(), { signal })
   if (!resp.ok) {
     const body = await safeJson(resp)

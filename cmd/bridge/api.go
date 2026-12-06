@@ -175,8 +175,8 @@ func (a *API) nativeSwapsEnabled() bool {
 }
 
 // Register mounts the public surface: config reads, quote, swap create,
-// and swap read by id. The /v1/bridge prefix matches what the SPA fetches
-// and what hanzo/ingress routes externally.
+// and swap read by id. Every first-party bridge endpoint lives under the
+// canonical /v1/bridge/* service namespace.
 //
 // Everything an operator needs and a visitor does not — the swap list, the
 // swap mutators, /metrics, and the deposit poll — is on RegisterAdmin, for a
@@ -188,15 +188,6 @@ func (a *API) Register(app *zip.App) {
 	app.Raw("GET", "/v1/bridge/limits", a.limits)
 	app.Raw("GET", "/v1/bridge/profile", a.profileGET)
 
-	// /api/* read-side aliases — the embedded SPA's useNetworks /
-	// useAssets / useExchanges all hit /api/<x>, mirroring the
-	// legacy app/server route layout. The /v1/bridge/<x> routes
-	// above remain for external consumers (ingress + docs).
-	app.Raw("GET", "/api/networks", a.networks)
-	app.Raw("GET", "/api/tokens", a.tokens)
-	app.Raw("GET", "/api/exchanges", a.exchanges)
-	app.Raw("GET", "/api/limits", a.limits)
-
 	// JSON-RPC surface for bridge_getProfile (and future bridge_* methods).
 	app.Raw("POST", "/v1/bridge/rpc", a.rpc)
 
@@ -205,19 +196,11 @@ func (a *API) Register(app *zip.App) {
 		app.Raw("GET", "/v1/bridge/quote", a.quoteNative)
 		app.Raw("POST", "/v1/bridge/swaps", a.swapsCreateNative)
 		app.Raw("GET", "/v1/bridge/swaps/:id", a.swapsGetNative)
-
-		app.Raw("GET", "/api/quote", a.quoteNative)
-		app.Raw("POST", "/api/swaps", a.swapsCreateNative)
-		app.Raw("GET", "/api/swaps/:id", a.swapsGetNative)
 	} else {
 		app.Raw(zip.MethodAll, "/v1/bridge/quote", proxied)
 		app.Raw("POST", "/v1/bridge/swaps", proxied)
-
-		app.Raw(zip.MethodAll, "/api/quote", proxied)
-		app.Raw("POST", "/api/swaps", proxied)
-		app.Raw(zip.MethodAll, "/api/swaps/mpcsign/+", absent)
-
-		app.Raw(zip.MethodAll, "/api/swaps/+", proxied)
+		app.Raw(zip.MethodAll, "/v1/bridge/swaps/mpcsign/+", absent)
+		app.Raw(zip.MethodAll, "/v1/bridge/swaps/+", proxied)
 	}
 	if a.bchain != nil {
 		app.Raw("GET", "/v1/bridge/info", a.infoNative)
@@ -227,6 +210,45 @@ func (a *API) Register(app *zip.App) {
 	app.Raw(zip.MethodAll, "/v1/bridge/rate", proxied)
 	app.Raw(zip.MethodAll, "/v1/bridge/settings", proxied)
 	app.Raw(zip.MethodAll, "/v1/bridge/explorer/*", proxied)
+
+	// Wave 1 zero-downtime transition compatibility adapter for unmigrated
+	// external callers. Scheduled for Wave 3 retirement (410 Gone).
+	a.registerLegacyCompatAdapter(app, proxied)
+}
+
+// withDeprecatedSuccessor wraps a Wave 1 transition compatibility adapter
+// handler so responses advertise RFC 8594 Deprecation + successor Link metadata
+// while delegating directly to the canonical /v1/bridge/* handler.
+func withDeprecatedSuccessor(successor string, next zip.Handler) zip.Handler {
+	link := fmt.Sprintf("<%s>; rel=\"successor-version\"", successor)
+	return func(c *zip.Ctx) error {
+		c.SetHeader("Deprecation", "true")
+		c.SetHeader("Link", link)
+		return next(c)
+	}
+}
+
+// registerLegacyCompatAdapter isolates the Wave 1 zero-downtime /api/*
+// compatibility routes from the canonical /v1/bridge/* surface. Every route
+// delegates to its canonical handler and emits Deprecation + successor Link
+// headers. First-party UI/SDK callers MUST NOT call these routes; they exist
+// solely so unmigrated live clients do not break prior to Wave 3 retirement.
+func (a *API) registerLegacyCompatAdapter(app *zip.App, proxied zip.Handler) {
+	app.Raw("GET", "/api/networks", withDeprecatedSuccessor("/v1/bridge/networks", a.networks))
+	app.Raw("GET", "/api/tokens", withDeprecatedSuccessor("/v1/bridge/tokens", a.tokens))
+	app.Raw("GET", "/api/exchanges", withDeprecatedSuccessor("/v1/bridge/exchanges", a.exchanges))
+	app.Raw("GET", "/api/limits", withDeprecatedSuccessor("/v1/bridge/limits", a.limits))
+
+	if a.nativeSwapsEnabled() {
+		app.Raw("GET", "/api/quote", withDeprecatedSuccessor("/v1/bridge/quote", a.quoteNative))
+		app.Raw("POST", "/api/swaps", withDeprecatedSuccessor("/v1/bridge/swaps", a.swapsCreateNative))
+		app.Raw("GET", "/api/swaps/:id", withDeprecatedSuccessor("/v1/bridge/swaps/:id", a.swapsGetNative))
+	} else {
+		app.Raw(zip.MethodAll, "/api/quote", withDeprecatedSuccessor("/v1/bridge/quote", proxied))
+		app.Raw("POST", "/api/swaps", withDeprecatedSuccessor("/v1/bridge/swaps", proxied))
+		app.Raw(zip.MethodAll, "/api/swaps/mpcsign/+", absent)
+		app.Raw(zip.MethodAll, "/api/swaps/+", withDeprecatedSuccessor("/v1/bridge/swaps", proxied))
+	}
 }
 
 func absent(c *zip.Ctx) error {
@@ -239,21 +261,32 @@ func (a *API) RegisterAdmin(app *zip.App) {
 
 	if a.nativeSwapsEnabled() {
 		app.Raw("GET", "/v1/bridge/swaps", a.swapsListNative)
-		app.Raw("GET", "/api/swaps", a.swapsListNative)
 
 		if a.adminRoutes {
 			app.Raw("POST", "/admin/swaps/:id/reset", a.swapsResetNative)
 			app.Raw("POST", "/admin/swaps/:id/inject-raw-tx", a.swapsInjectRawTxNative)
 		}
 	} else {
-		app.Raw("GET", "/api/swaps", a.proxied())
+		app.Raw("GET", "/v1/bridge/swaps", a.proxied())
 	}
 
-	app.Raw(zip.MethodAll, "/api/swaps/mpcsign/+", a.proxied())
+	app.Raw(zip.MethodAll, "/v1/bridge/swaps/mpcsign/+", a.proxied())
 
 	if a.depcheck != nil {
 		app.Raw("POST", "/v1/bridge/check-deposit", a.checkDepositNative)
 	}
+
+	// Wave 1 zero-downtime transition compatibility adapter on the operator listener.
+	a.registerLegacyAdminCompatAdapter(app)
+}
+
+func (a *API) registerLegacyAdminCompatAdapter(app *zip.App) {
+	if a.nativeSwapsEnabled() {
+		app.Raw("GET", "/api/swaps", withDeprecatedSuccessor("/v1/bridge/swaps", a.swapsListNative))
+	} else {
+		app.Raw("GET", "/api/swaps", withDeprecatedSuccessor("/v1/bridge/swaps", a.proxied()))
+	}
+	app.Raw(zip.MethodAll, "/api/swaps/mpcsign/+", withDeprecatedSuccessor("/v1/bridge/swaps/mpcsign", a.proxied()))
 }
 
 // apiNetwork is the on-wire response shape — Network plus a nested
@@ -283,9 +316,8 @@ type apiCurrency struct {
 	IsRefuelEnabled     bool   `json:"is_refuel_enabled"`
 }
 
-// networks answers GET /api/networks (and the /v1/bridge/networks
-// alias) with the {data: [...]} envelope the SPA's useNetworks hook
-// consumes.
+// networks answers GET /v1/bridge/networks with the {data: [...]} envelope
+// the SPA's useNetworks hook consumes.
 //
 // Query params:
 //

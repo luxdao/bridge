@@ -174,7 +174,7 @@ func (r *integrationRig) fire(t *testing.T, method, target string, body []byte) 
 	return resp.StatusCode, out
 }
 
-// createSwap drives POST /api/swaps and returns the created swap id.
+// createSwap drives POST /v1/bridge/swaps and returns the created swap id.
 // Verifies the response shape and the persisted swap is in
 // user_deposit_pending with a deposit address minted.
 func (r *integrationRig) createSwap(t *testing.T, amount float64) string {
@@ -188,7 +188,7 @@ func (r *integrationRig) createSwap(t *testing.T, amount float64) string {
 		DestinationAddress: "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", // vitalik.eth
 		UseDepositAddress:  true,
 	})
-	status, body := r.fire(t, http.MethodPost, "/api/swaps", reqBody)
+	status, body := r.fire(t, http.MethodPost, "/v1/bridge/swaps", reqBody)
 	if status != http.StatusOK {
 		t.Fatalf("createSwap: status=%d body=%s", status, body)
 	}
@@ -448,7 +448,7 @@ func (s *destRPCStub) LastRawTx() string {
 // Happy path
 // =============================================================================
 
-// TestIntegration_SwapHappyPath drives one swap from POST /api/swaps
+// TestIntegration_SwapHappyPath drives one swap from POST /v1/bridge/swaps
 // to terminal "completed" state, asserting every transition.
 //
 // Pipeline: user_deposit_pending → bridge_transfer_pending →
@@ -507,10 +507,10 @@ func TestIntegration_SwapHappyPath(t *testing.T) {
 		t.Errorf("broadcaster saw raw tx %q but swap stores %q", got, sw.DestRawTx)
 	}
 
-	// 5. /api/swaps/:id surfaces the terminal state to the SDK.
-	status, body := rig.fire(t, http.MethodGet, "/api/swaps/"+id, nil)
+	// 5. /v1/bridge/swaps/:id surfaces the terminal state to the SDK.
+	status, body := rig.fire(t, http.MethodGet, "/v1/bridge/swaps/"+id, nil)
 	if status != http.StatusOK {
-		t.Fatalf("GET /api/swaps/:id: status=%d body=%s", status, body)
+		t.Fatalf("GET /v1/bridge/swaps/:id: status=%d body=%s", status, body)
 	}
 	var resp struct {
 		Data serverSwap `json:"data"`

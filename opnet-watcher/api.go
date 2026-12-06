@@ -25,12 +25,32 @@ func NewAPI(registry *TenantRegistry) *API {
 		startTime: time.Now(),
 		mux:       http.NewServeMux(),
 	}
-	a.mux.HandleFunc("GET /v1/config", a.handleConfig)
-	a.mux.HandleFunc("GET /v1/chains", a.handleChains)
-	a.mux.HandleFunc("GET /v1/assets", a.handleAssets)
-	a.mux.HandleFunc("GET /v1/status", a.handleStatus)
+	// Canonical /v1/bridge/* endpoints.
+	a.mux.HandleFunc("GET /v1/bridge/config", a.handleConfig)
+	a.mux.HandleFunc("GET /v1/bridge/chains", a.handleChains)
+	a.mux.HandleFunc("GET /v1/bridge/assets", a.handleAssets)
+	a.mux.HandleFunc("GET /v1/bridge/status", a.handleStatus)
+
+	// Wave 1 zero-downtime transition compatibility adapters.
+	a.mux.HandleFunc("GET /v1/config", withDeprecatedHTTP("/v1/bridge/config", a.handleConfig))
+	a.mux.HandleFunc("GET /v1/chains", withDeprecatedHTTP("/v1/bridge/chains", a.handleChains))
+	a.mux.HandleFunc("GET /v1/assets", withDeprecatedHTTP("/v1/bridge/assets", a.handleAssets))
+	a.mux.HandleFunc("GET /v1/status", withDeprecatedHTTP("/v1/bridge/status", a.handleStatus))
+
+	// Operational probes.
+	a.mux.HandleFunc("GET /healthz", a.handleHealth)
+	a.mux.HandleFunc("GET /readyz", a.handleHealth)
 	a.mux.HandleFunc("GET /health", a.handleHealth)
 	return a
+}
+
+func withDeprecatedHTTP(successor string, next http.HandlerFunc) http.HandlerFunc {
+	link := `<` + successor + `>; rel="successor-version"`
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Deprecation", "true")
+		w.Header().Set("Link", link)
+		next(w, r)
+	}
 }
 
 // ServeHTTP implements http.Handler.

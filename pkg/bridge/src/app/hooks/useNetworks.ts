@@ -1,6 +1,6 @@
 // useNetworks — dynamic chain + asset registry.
 //
-// Fetches `${cfg.apiHost}/api/networks` once via react-query, transforms
+// Fetches `${cfg.apiHost}/v1/bridge/networks` once via react-query, transforms
 // the response into the SDK's flat (chains[], assets[]) shape, and returns
 // it to consumers. While the request is in flight (or if it errors), the
 // hook returns the bundled `DEFAULT_CHAINS` / `DEFAULT_ASSETS` so the UI
@@ -51,7 +51,7 @@ export function useNetworks(): NetworksState {
       const baseHost =
         cfg.apiHost ||
         (typeof window !== 'undefined' ? window.location.origin : 'http://localhost')
-      const url = new URL('/api/networks', baseHost)
+      const url = new URL('/v1/bridge/networks', baseHost)
       // app/server (routes/networks.ts) selects between mainnetSettings,
       // testnetSettings, devnetSettings based on ?version. Without this
       // query param the server defaults to mainnet, so a testnet env build

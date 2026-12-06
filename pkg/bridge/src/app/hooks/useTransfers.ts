@@ -1,9 +1,9 @@
 // Transfer status hook — tracks in-flight cross-chain transfers.
 //
 // On `submit()`:
-//   1. POSTs to `${cfg.apiHost}/api/swaps` to create the swap record.
+//   1. POSTs to `${cfg.apiHost}/v1/bridge/swaps` to create the swap record.
 //   2. Subscribes to swap state via SSE
-//      (`${cfg.apiHost}/api/swaps/:id/events`) when the server supports it,
+//      (`${cfg.apiHost}/v1/bridge/swaps/:id/events`) when the server supports it,
 //      falling back to GET polling at 2s intervals otherwise.
 //   3. When the phase enters `signing`, initiates an MPC threshold session
 //      via `@luxfi/threshold` against `cfg.mpc.publicUrl` so the UI shows
@@ -212,7 +212,7 @@ export function useTransfers(): TransferState {
     [],
   )
 
-  // Subscribe to a single swap. Polls GET /api/swaps/:id until the swap
+  // Subscribe to a single swap. Polls GET /v1/bridge/swaps/:id until the swap
   // reaches a terminal phase, the deadline elapses, or the controller aborts.
   const subscribe = useCallback(
     async (transferId: string, serverSwapId: string) => {
@@ -279,7 +279,7 @@ export function useTransfers(): TransferState {
           mpcStarted = true
           // The bridge backend supplies the messageHash + keyId in the swap
           // record. We don't fail the transfer if those fields are absent;
-          // the server-side MPC pipeline (`/api/swaps/getsig`) handles signing
+          // the server-side MPC pipeline (`/v1/bridge/swaps/getsig`) handles signing
           // for us in that case and we only display progress here.
           const keyId =
             typeof serverSwap.mpc_key_id === 'string'

@@ -1,7 +1,7 @@
 // Swap form state hook for the inlined bridge UI.
 //
 // Owns chain/asset selection + the live quote against the bridge backend.
-// The quote is fetched from `${cfg.apiHost}/api/quote` (server route
+// The quote is fetched from `${cfg.apiHost}/v1/bridge/quote` (canonical bridge API),
 // `app/server/src/routes/quote.ts`), debounced 300ms so typing doesn't
 // flood the backend.
 //
@@ -56,7 +56,7 @@ export interface SwapState {
   quoting: boolean
   /** Last-fetched quote error, when applicable. */
   quoteError: string | null
-  /** True when /api/quote returned HTTP 503 (quote backend unavailable). */
+  /** True when /v1/bridge/quote returned HTTP 503 (quote backend unavailable). */
   backendDegraded: boolean
   /** Trigger an immediate retry of the active quote request. */
   retryQuote: () => void
@@ -100,7 +100,7 @@ function formatEta(raw: string): string {
 /**
  * The server's own explanation of a failed quote, when it gave one.
  *
- * `/api/quote` answers `{ error: "no bridge route between LBTC and ZETH" }`, and
+ * `/v1/bridge/quote` answers `{ error: "no bridge route between LBTC and ZETH" }`, and
  * that sentence is the whole diagnosis — worth far more to whoever is looking at
  * the form than the status code. Returns undefined when the body is not shaped
  * that way, so the caller keeps its generic fallback rather than rendering
@@ -361,7 +361,7 @@ export function useSwap(): SwapState {
               )
             } else {
               setBackendDegraded(false)
-              // Prefer what the server said. A 4xx from /api/quote names the
+              // Prefer what the server said. A 4xx from /v1/bridge/quote names the
               // actual problem — "no bridge route between LBTC and ZETH" — and
               // the picker offers every network for every source, so an
               // unroutable pair is a normal thing for someone to land on rather

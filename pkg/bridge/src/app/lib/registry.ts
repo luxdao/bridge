@@ -13,7 +13,7 @@
 //   2. family vocabulary — the registry's VM families (`utxo`/`platform`/
 //      `zk`/`pqevm`/`solana`/...) are finer-grained than the bridge's signer
 //      families (`evm`/`lux`/`svm`/`btc`/`ton`/`xrp`/`substrate`). We fold.
-//   3. internalName — the backend's `/api/networks` enum (`ETHEREUM_MAINNET`)
+//   3. internalName — the backend's `/v1/bridge/networks` enum (`ETHEREUM_MAINNET`)
 //      is not in the registry; the bridge owns that mapping.
 //
 // The registry stays the source of WHICH chains exist + their metadata
@@ -29,7 +29,7 @@ import { CHAIN_LOGOS } from './logos'
 
 /**
  * Registry ids the bridge actually settles to today. The bridge backend's
- * `/api/networks` is the runtime source of truth (see useNetworks); this set
+ * `/v1/bridge/networks` is the runtime source of truth (see useNetworks); this set
  * is the *static fallback* shown before the API responds and when it fails.
  * Keep it to chains the backend currently quotes.
  */
@@ -104,7 +104,7 @@ function toBridgeId(entry: ChainEntry, family: ChainFamily): string {
 }
 
 /**
- * Backend `internal_name` for a bridge id. The `/api/networks` response keys
+ * Backend `internal_name` for a bridge id. The `/v1/bridge/networks` response keys
  * on this; the static fallback must match so a selection survives the API
  * resolving (network-mapper.deriveChainId mirrors this).
  */
@@ -156,7 +156,7 @@ export function buildDefaultChains(): Chain[] {
     .map(toBridgeChain)
 
   // Ensure Hanzo Network (Chain 36963, native AI) is always present in the
-  // static fallback so white-label Hanzo hosts can select it before /api/networks
+  // static fallback so white-label Hanzo hosts can select it before /v1/bridge/networks
   // responds or when the backend is degraded.
   if (!chains.some((c) => c.id === 'evm:36963')) {
     chains.push({

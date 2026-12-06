@@ -45,7 +45,7 @@ export default defineConfig(({ mode }) => {
       // target is on localhost we drop the Origin header rewrite (the
       // local backend has no CORS allow-list).
       proxy: {
-        '/api': {
+        '/v1/bridge': {
           target: proxyTarget,
           changeOrigin: true,
           secure: !proxyIsLocal,

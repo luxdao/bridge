@@ -185,7 +185,7 @@ echo -e "${YELLOW}⚠ SKIPPED (requires auth token)${NC}"
 
 # Test swap estimation
 echo -n "Testing swap quote... "
-quote_response=$(curl -s -X POST "$BRIDGE_URL/api/quote" \
+quote_response=$(curl -s -X POST "$BRIDGE_URL/v1/bridge/quote" \
     -H "Content-Type: application/json" \
     -d '{
         "from_network": "ethereum",

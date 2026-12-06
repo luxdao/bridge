@@ -123,14 +123,14 @@ func TestPublicListenerDoesNotForwardTheSwapList(t *testing.T) {
 	api := NewAPI(Config{}, backend.URL, nil, nil, nil, NewInMemoryStore())
 	public, admin := listeners(api)
 
-	if _, body := fireRequest(t, public, http.MethodGet, "/api/swaps", nil); strings.Contains(string(body), `"data"`) {
-		t.Errorf("public GET /api/swaps was answered by the backend: %s", body)
+	if _, body := fireRequest(t, public, http.MethodGet, "/v1/bridge/swaps", nil); strings.Contains(string(body), `"data"`) {
+		t.Errorf("public GET /v1/bridge/swaps was answered by the backend: %s", body)
 	}
 	// Create still goes through, so the branch under test is wired.
-	fireRequest(t, public, http.MethodPost, "/api/swaps", []byte(`{}`))
-	fireRequest(t, admin, http.MethodGet, "/api/swaps", nil)
+	fireRequest(t, public, http.MethodPost, "/v1/bridge/swaps", []byte(`{}`))
+	fireRequest(t, admin, http.MethodGet, "/v1/bridge/swaps", nil)
 
-	want := []string{"POST /api/swaps", "GET /api/swaps"}
+	want := []string{"POST /swaps", "GET /swaps"}
 	if strings.Join(seen, ", ") != strings.Join(want, ", ") {
 		t.Errorf("backend saw %v, want %v", seen, want)
 	}

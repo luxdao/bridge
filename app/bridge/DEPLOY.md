@@ -267,7 +267,7 @@ quote attempt — that's the most common signal of a misconfigured deploy.
    `BRIDGE_MPC_PROTOCOL` selects what the cluster runs, not what a visitor
    is told.
 3. Open the chain selector — you should see 22 active chains pulled from
-   `bridge-api.lux.network/api/networks` (Bitcoin, Solana, Ton, XRP,
+   `bridge-api.lux.network/v1/bridge/networks` (Bitcoin, Solana, Ton, XRP,
    Polkadot, Ethereum, Base, Lux, Zoo, Polygon, Optimism, Arbitrum, Celo,
    BSC, Gnosis, Avalanche, Fantom, Aurora, Zora, Blast, Linea, Cardano).
 4. Type any amount → a quote should arrive in <1 s.

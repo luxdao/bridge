@@ -12,7 +12,7 @@ automated test suite.
 
 These are pre-conditions the SDK + tenant satisfy as of the current branch:
 
-- `useNetworks.ts` sends `?version=${cfg.env}` to `/api/networks`, so the
+- `useNetworks.ts` sends `?version=${cfg.env}` to `/v1/bridge/networks`, so the
   server returns the testnet registry instead of mainnet defaults.
 - `wagmi-config.ts` ships testnet viem chains
   (`sepolia`, `arbitrumSepolia`, `baseSepolia`, `optimismSepolia`,
@@ -23,8 +23,8 @@ These are pre-conditions the SDK + tenant satisfy as of the current branch:
   `BRIDGE_ENV=testnet`.
 - Visual smoke: `app/server/result-img/testnet-{landing,chains}.png` show the
   TESTNET header chip and 10 testnet chains in the picker.
-- Backend deps verified live: `bridge-api.lux.network/api/networks?version=testnet`
-  returns 10 active testnet networks; `/api/quote` accepts
+- Backend deps verified live: `bridge-api.lux.network/v1/bridge/networks?version=testnet`
+  returns 10 active testnet networks; `/v1/bridge/quote` accepts
   `ETHEREUM_SEPOLIA → LUX_TESTNET`; `mpc.lux.network` returns 200; Lux
   testnet C-Chain RPC at `api.lux-test.network/v1/bc/C/rpc` returns
   chainId `0x17870` (96368); Sepolia public RPC returns chainId `0xaa36a7`
@@ -48,7 +48,7 @@ VITE_BRIDGE_ENV=testnet pnpm -C app/bridge dev
 ```
 
 Vite listens on `http://localhost:3001` (falls back to `:3002` if busy).
-The dev proxy forwards `/api/*` to `bridge-api.lux.network` with the
+The dev proxy forwards `/v1/bridge/*` to `bridge-api.lux.network` with the
 production `Origin` header injected — CORS allow-list passes without
 deploying anything.
 
@@ -70,7 +70,7 @@ Open `http://localhost:3001/` in a fresh incognito window.
 - [ ] Header reads `LUX Bridge` + a `TESTNET` chip, and nothing else.
       If the chip says `MAINNET`, the env var didn't reach `import.meta.env`
       — restart Vite with the prefix.
-- [ ] Devtools → Network → first request to `/api/networks` carries
+- [ ] Devtools → Network → first request to `/v1/bridge/networks` carries
       `?version=testnet`. If the query string is absent the SDK regressed —
       see `pkg/bridge/src/app/hooks/useNetworks.ts`.
 - [ ] Footer says `Network: testnet`.
@@ -93,10 +93,10 @@ Pick **FROM = Ethereum Sepolia, ETH**. Pick **TO = Lux Testnet, LUX**.
 Enter `0.01` in the **You send** amount field.
 
 - [ ] A receive amount renders within ~1 s in the **You receive** row.
-- [ ] Network tab shows `GET /api/quote?source_network=ETHEREUM_SEPOLIA&source_token=ETH&destination_network=LUX_TESTNET&destination_token=LUX&amount=0.01&refuel=0`.
+- [ ] Network tab shows `GET /v1/bridge/quote?source_network=ETHEREUM_SEPOLIA&source_token=ETH&destination_network=LUX_TESTNET&destination_token=LUX&amount=0.01&refuel=0`.
 - [ ] No `Failed to fetch` errors in the console. (If you see one, check
       that the dev proxy is still up and the upstream backend is healthy
-      at https://bridge-api.lux.network/api/networks?version=testnet.)
+      at https://bridge-api.lux.network/v1/bridge/networks?version=testnet.)
 
 ### 4. Wallet
 
@@ -167,9 +167,9 @@ If every box in §1–§5 is ticked:
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Header chip says `MAINNET` | `VITE_BRIDGE_ENV` not present at Vite startup, or `window.__ENV.BRIDGE_ENV` got templated wrong | Restart `pnpm dev` with the prefix; check `/__ENV.js` in container mode |
-| 22 mainnet chains in the picker | `?version` query param missing from `/api/networks` request | `useNetworks.ts` regressed — check the URL in devtools |
+| 22 mainnet chains in the picker | `?version` query param missing from `/v1/bridge/networks` request | `useNetworks.ts` regressed — check the URL in devtools |
 | `chain not configured` from wagmi on connect | `wagmi-config.ts` regressed to mainnet-only viem chain set | Re-add testnet imports + branch on `cfg.env` |
 | Quote returns but submit fails with `unknown destination network` | Server expects `LUX_TESTNET`, not `LUX_MAINNET` — possibly a chain-id-to-internal-name mapping issue | Inspect the POST body; the `internalName` comes from the API row, not the bridge-api.ts dead-code map (see `chainIdToInternalName` — currently unused but mis-encoded) |
 | MPC session stays at `pending` forever | `mpc.lux.network` unreachable, or `BRIDGE_MPC_PUBLIC_URL` set to something else | `curl -I https://mpc.lux.network/` — should be HTTP 200 |
 | Sepolia deposit tx never confirms | Sepolia is congested / your gas was too low | Speed up via MetaMask; bridge picks up on confirmation, not on broadcast |
-| Final balance never arrives on Lux Testnet | Bridge backend stuck mid-pipeline | `curl https://bridge-api.lux.network/api/swaps/<id>` for the server's view of the swap state |
+| Final balance never arrives on Lux Testnet | Bridge backend stuck mid-pipeline | `curl https://bridge-api.lux.network/v1/bridge/swaps/<id>` for the server's view of the swap state |

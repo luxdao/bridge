@@ -26,13 +26,13 @@ let base: string
 
 beforeAll(async () => {
   const app = express()
-  app.use('/api/quote', quoteRouter)
+  app.use('/v1/bridge/quote', quoteRouter)
   await new Promise<void>((resolve) => {
     server = app.listen(0, '127.0.0.1', resolve)
   })
   const addr = server.address()
   if (!addr || typeof addr === 'string') throw new Error('no port')
-  base = `http://127.0.0.1:${addr.port}/api/quote`
+  base = `http://127.0.0.1:${addr.port}/v1/bridge/quote`
 })
 
 afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())))
@@ -51,7 +51,7 @@ const quote = async (from: string, fromAsset: string, to: string, toAsset: strin
   return { status: res.status, body: await res.json() as any }
 }
 
-describe('GET /api/quote', () => {
+describe('GET /v1/bridge/quote', () => {
   it('quotes 990 for 1000 out of Lux, where production returned 900,000', async () => {
     const { status, body } = await quote('ZOO_MAINNET', 'ZLUX', 'LUX_MAINNET', 'LUX', '1000')
     expect(status).toBe(200)

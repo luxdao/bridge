@@ -121,7 +121,7 @@ func TestEstateReachesTheWire(t *testing.T) {
 		t.Fatalf("shipped mainnet config does not load: %v", err)
 	}
 	app := newRigForConfig(t, cfg)
-	status, body := fireRequest(t, app, http.MethodGet, "/api/networks", nil)
+	status, body := fireRequest(t, app, http.MethodGet, "/v1/bridge/networks", nil)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%s", status, body)
 	}

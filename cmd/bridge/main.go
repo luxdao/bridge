@@ -17,7 +17,7 @@
 //	/                                       SPA (embedded; SPA-routing fallback)
 //	/envs.js                                runtime config window.ENV = {...}
 //	/icon.svg, /logo.svg                    per-host brand assets (disk override)
-//	/health                                 service health
+//	/healthz, /readyz, /health              operational health & readiness probes
 //	/v1/bridge/networks                     supported chains (local config)
 //	/v1/bridge/tokens                       tokens per chain (local config)
 //	/v1/bridge/quote                        thin pass-through to B-Chain bridge_estimateFee
@@ -1057,8 +1057,8 @@ func main() {
 	})
 	app.Use(middleware.Recover(), middleware.RequestID())
 
-	// Health endpoint stays at the root (matches the legacy probe path).
-	app.Raw("GET", "/health", func(c *zip.Ctx) error {
+	// Operational health & readiness endpoints stay at the root.
+	registerOperationalRoutes(app, func(c *zip.Ctx) error {
 		body := map[string]any{
 			"status":                  "ok",
 			"version":                 version,
@@ -1114,7 +1114,7 @@ func main() {
 		return c.JSON(200, body)
 	})
 
-	// Public API routes (/v1/bridge/* + the SPA's /api aliases).
+	// Public API routes (canonical /v1/bridge/* namespace).
 	if *adminRoutes {
 		api.EnableAdminRoutes()
 		logger.Warn("admin swap routes mounted", "note", "no credential, any swap id; keep this listener off the public edge")
@@ -1314,4 +1314,12 @@ func protocolForLabel(p *bridge.BridgeProfile) string {
 		return "default"
 	}
 	return string(proto)
+}
+
+// registerOperationalRoutes mounts the standard operational liveness/readiness
+// probes (/healthz, /readyz, and legacy /health) on the public listener.
+func registerOperationalRoutes(app *zip.App, healthHandler zip.Handler) {
+	app.Raw("GET", "/healthz", healthHandler)
+	app.Raw("GET", "/readyz", healthHandler)
+	app.Raw("GET", "/health", healthHandler)
 }

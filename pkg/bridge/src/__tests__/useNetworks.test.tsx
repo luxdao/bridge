@@ -1,7 +1,7 @@
 // Copyright (C) 2019-2025, Lux Industries, Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 //
-// useNetworks fetches `${apiHost}/api/networks?version=…` and transforms the
+// useNetworks fetches `${apiHost}/v1/bridge/networks?version=…` and transforms the
 // response into the SDK's flat chains/assets shape. The version query param
 // is load-bearing — without it the bridge backend defaults to mainnetSettings
 // even when the SDK is configured for env=testnet, which masks the entire
@@ -157,7 +157,7 @@ describe('useNetworks', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     const [calledUrl] = fetchSpy.mock.calls[0] as [string]
     expect(calledUrl).toBe(
-      'https://api.example.test/api/networks?version=mainnet',
+      'https://api.example.test/v1/bridge/networks?version=mainnet',
     )
     expect(result.current.chains.map((c) => c.internalName)).toContain(
       'ETHEREUM_MAINNET',
@@ -173,7 +173,7 @@ describe('useNetworks', () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false))
     const [calledUrl] = fetchSpy.mock.calls[0] as [string]
     expect(calledUrl).toBe(
-      'https://api.example.test/api/networks?version=testnet',
+      'https://api.example.test/v1/bridge/networks?version=testnet',
     )
     const internalNames = result.current.chains.map((c) => c.internalName)
     expect(internalNames).toEqual(
@@ -202,7 +202,7 @@ describe('useNetworks', () => {
     await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
     const [calledUrl] = fetchSpy.mock.calls[0] as [string]
     expect(calledUrl).toBe(
-      'https://api.example.test/api/networks?version=devnet',
+      'https://api.example.test/v1/bridge/networks?version=devnet',
     )
   })
 })

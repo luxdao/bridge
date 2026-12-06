@@ -1,7 +1,7 @@
 // Layered cosigner SDK behavior (issue #390 — partial coverage at the
 // hook level, mocked backend). Verifies that when `mpc.utila` and / or
 // `mpc.fireblocks` are configured on BridgeConfig, the SDK forwards the
-// matching `cosigners[]` array in the POST /api/swaps body — in
+// matching `cosigners[]` array in the POST /v1/bridge/swaps body — in
 // snake_case, with PUBLIC IDs only (no `api_secret`, no `private_key`).
 //
 // Full backend-coupled e2e (issue #390 — Playwright happy / rejection)
@@ -28,7 +28,7 @@ vi.mock('wagmi', () => ({
 }))
 
 // Stub useNetworks → DEFAULT_CHAINS / DEFAULT_ASSETS so the fetch matcher
-// here only handles /api/swaps (the surface under test).
+// here only handles /v1/bridge/swaps (the surface under test).
 vi.mock('../app/hooks/useNetworks', async () => {
   const { DEFAULT_CHAINS } = await import('../app/lib/chains')
   const { DEFAULT_ASSETS } = await import('../app/lib/assets')
@@ -91,8 +91,8 @@ function initiateLuxToEvm(hook: ReturnType<typeof useTransfers>) {
 
 function postBody(): Record<string, unknown> {
   const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls
-  const post = calls.find((c) => /\/api\/swaps$/.test(c[0] as string))
-  if (!post) throw new Error('no POST /api/swaps call was made')
+  const post = calls.find((c) => /\/v1\/bridge\/swaps$/.test(c[0] as string))
+  if (!post) throw new Error('no POST /v1/bridge/swaps call was made')
   const init = post[1] as RequestInit
   return JSON.parse(init.body as string)
 }
@@ -106,8 +106,8 @@ describe('useTransfers — layered cosigners (SDK side)', () => {
       mpc: { publicUrl: 'https://mpc.example.test', protocol: 'cggmp21' },
     })
     global.fetch = fetchMatcher([
-      [/\/api\/swaps$/, { data: { id: 'swap_a', status: 'pending' } }],
-      [/\/api\/swaps\//, { data: { id: 'swap_a', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_a', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_a', status: 'pending' } }],
     ])
     const { result } = renderHook(() => useTransfers())
     await act(async () => {
@@ -133,8 +133,8 @@ describe('useTransfers — layered cosigners (SDK side)', () => {
       },
     })
     global.fetch = fetchMatcher([
-      [/\/api\/swaps$/, { data: { id: 'swap_b', status: 'pending' } }],
-      [/\/api\/swaps\//, { data: { id: 'swap_b', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_b', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_b', status: 'pending' } }],
     ])
     const { result } = renderHook(() => useTransfers())
     await act(async () => {
@@ -171,8 +171,8 @@ describe('useTransfers — layered cosigners (SDK side)', () => {
       },
     })
     global.fetch = fetchMatcher([
-      [/\/api\/swaps$/, { data: { id: 'swap_c', status: 'pending' } }],
-      [/\/api\/swaps\//, { data: { id: 'swap_c', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_c', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_c', status: 'pending' } }],
     ])
     const { result } = renderHook(() => useTransfers())
     await act(async () => {
@@ -201,8 +201,8 @@ describe('useTransfers — layered cosigners (SDK side)', () => {
       },
     })
     global.fetch = fetchMatcher([
-      [/\/api\/swaps$/, { data: { id: 'swap_d', status: 'pending' } }],
-      [/\/api\/swaps\//, { data: { id: 'swap_d', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_d', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_d', status: 'pending' } }],
     ])
     const { result } = renderHook(() => useTransfers())
     await act(async () => {
@@ -225,8 +225,8 @@ describe('useTransfers — layered cosigners (SDK side)', () => {
       },
     })
     global.fetch = fetchMatcher([
-      [/\/api\/swaps$/, { data: { id: 'swap_e', status: 'pending' } }],
-      [/\/api\/swaps\//, { data: { id: 'swap_e', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps$/, { data: { id: 'swap_e', status: 'pending' } }],
+      [/\/v1\/bridge\/swaps\//, { data: { id: 'swap_e', status: 'pending' } }],
     ])
     const { result } = renderHook(() => useTransfers())
     await act(async () => {

@@ -171,21 +171,21 @@ func TestMPCSignNeverReachesTheBackendFromThePublicListener(t *testing.T) {
 	api := NewAPI(Config{}, backend.URL, nil, nil, nil, nil)
 	public, admin := listeners(api)
 
-	fireRequest(t, public, "POST", "/api/swaps/mpcsign/abc", nil)
+	fireRequest(t, public, "POST", "/v1/bridge/swaps/mpcsign/abc", nil)
 	if len(got) != 0 {
 		t.Fatalf("the public listener forwarded mpcsign to the backend as %v", got)
 	}
 
 	// A sibling leg the SPA does call still forwards, so the refusal above is
 	// mpcsign's and not the whole prefix going dark.
-	fireRequest(t, public, "POST", "/api/swaps/payout/abc", nil)
+	fireRequest(t, public, "POST", "/v1/bridge/swaps/payout/abc", nil)
 	if len(got) == 0 {
 		t.Fatal("payout stopped reaching the backend; the prefix was taken down, not one leg")
 	}
 
 	// And mpcsign is served on the operator listener, not moved to nowhere.
 	before := len(got)
-	fireRequest(t, admin, "POST", "/api/swaps/mpcsign/abc", nil)
+	fireRequest(t, admin, "POST", "/v1/bridge/swaps/mpcsign/abc", nil)
 	if len(got) == before {
 		t.Fatal("mpcsign reaches the backend from neither listener; it was moved to nowhere")
 	}

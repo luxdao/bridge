@@ -1,4 +1,4 @@
-// Tests for GET /api/networks (and the /v1/bridge/networks alias).
+// Tests for GET /v1/bridge/networks.
 //
 // The wire contract is what the embedded SPA's useNetworks hook +
 // network-mapper.ts consume: a {data: [...]} envelope of snake_case
@@ -133,7 +133,7 @@ func decodeNetworks(t *testing.T, body []byte) []map[string]any {
 
 func TestNetworks_EnvelopeAndSnakeCaseKeys(t *testing.T) {
 	app := newRigForConfig(t, testConfigMixed())
-	status, body := fireRequest(t, app, http.MethodGet, "/api/networks", nil)
+	status, body := fireRequest(t, app, http.MethodGet, "/v1/bridge/networks", nil)
 	if status != http.StatusOK {
 		t.Fatalf("status=%d body=%s", status, body)
 	}
@@ -166,7 +166,7 @@ func TestNetworks_EnvelopeAndSnakeCaseKeys(t *testing.T) {
 
 func TestNetworks_DefaultsStatusActiveWhenYAMLOmitsIt(t *testing.T) {
 	app := newRigForConfig(t, testConfigMixed())
-	_, body := fireRequest(t, app, http.MethodGet, "/api/networks", nil)
+	_, body := fireRequest(t, app, http.MethodGet, "/v1/bridge/networks", nil)
 	rows := decodeNetworks(t, body)
 	for _, row := range rows {
 		if row["internal_name"] == "RETIRED_NETWORK" {
@@ -187,7 +187,7 @@ func TestNetworks_DefaultsStatusActiveWhenYAMLOmitsIt(t *testing.T) {
 
 func TestNetworks_CurrenciesNestedByInternalName(t *testing.T) {
 	app := newRigForConfig(t, testConfigMixed())
-	_, body := fireRequest(t, app, http.MethodGet, "/api/networks", nil)
+	_, body := fireRequest(t, app, http.MethodGet, "/v1/bridge/networks", nil)
 	rows := decodeNetworks(t, body)
 
 	for _, row := range rows {
@@ -258,7 +258,7 @@ func TestNetworks_NoTokensRendersEmptyCurrenciesArray(t *testing.T) {
 		},
 	}
 	app := newRigForConfig(t, cfg)
-	_, body := fireRequest(t, app, http.MethodGet, "/api/networks", nil)
+	_, body := fireRequest(t, app, http.MethodGet, "/v1/bridge/networks", nil)
 	rows := decodeNetworks(t, body)
 	if len(rows) != 1 {
 		t.Fatalf("expected 1 row, got %d. body=%s", len(rows), body)
@@ -284,7 +284,7 @@ func TestNetworks_NoTokensRendersEmptyCurrenciesArray(t *testing.T) {
 
 func TestNetworks_VersionTestnetFiltersToTestnetOnly(t *testing.T) {
 	app := newRigForConfig(t, testConfigMixed())
-	_, body := fireRequest(t, app, http.MethodGet, "/api/networks?version=testnet", nil)
+	_, body := fireRequest(t, app, http.MethodGet, "/v1/bridge/networks?version=testnet", nil)
 	rows := decodeNetworks(t, body)
 	if len(rows) == 0 {
 		t.Fatalf("testnet filter returned 0 rows. body=%s", body)
@@ -310,7 +310,7 @@ func TestNetworks_VersionTestnetFiltersToTestnetOnly(t *testing.T) {
 
 func TestNetworks_VersionMainnetExcludesTestnet(t *testing.T) {
 	app := newRigForConfig(t, testConfigMixed())
-	_, body := fireRequest(t, app, http.MethodGet, "/api/networks?version=mainnet", nil)
+	_, body := fireRequest(t, app, http.MethodGet, "/v1/bridge/networks?version=mainnet", nil)
 	rows := decodeNetworks(t, body)
 	for _, row := range rows {
 		if isTestnet, _ := row["is_testnet"].(bool); isTestnet {
@@ -321,7 +321,7 @@ func TestNetworks_VersionMainnetExcludesTestnet(t *testing.T) {
 
 func TestNetworks_NoVersionParamReturnsAllRows(t *testing.T) {
 	app := newRigForConfig(t, testConfigMixed())
-	_, body := fireRequest(t, app, http.MethodGet, "/api/networks", nil)
+	_, body := fireRequest(t, app, http.MethodGet, "/v1/bridge/networks", nil)
 	rows := decodeNetworks(t, body)
 	// 4 declared networks; none filtered without ?version.
 	if len(rows) != 4 {
@@ -330,10 +330,10 @@ func TestNetworks_NoVersionParamReturnsAllRows(t *testing.T) {
 }
 
 // =============================================================================
-// Alias parity — /api/networks ≡ /v1/bridge/networks
+// Wave 1 compat adapter parity — /api/networks delegates to /v1/bridge/networks
 // =============================================================================
 
-func TestNetworks_ApiAliasMatchesV1Bridge(t *testing.T) {
+func TestNetworks_CompatAdapterMatchesV1Bridge(t *testing.T) {
 	app := newRigForConfig(t, testConfigMixed())
 
 	statusA, bodyA := fireRequest(t, app, http.MethodGet, "/api/networks?version=testnet", nil)
