@@ -43,6 +43,15 @@ export const DEFAULT_ASSETS: Asset[] = [
     decimals: 18,
     logoUrl: logo('LUX'),
   },
+  // Hanzo native (Chain 36963)
+  {
+    id: 'evm:36963:AI',
+    symbol: 'AI',
+    name: 'Hanzo AI',
+    chainId: 'evm:36963',
+    decimals: 18,
+    logoUrl: logo('AI'),
+  },
   // Ethereum
   { id: 'evm:1:ETH', symbol: 'ETH', name: 'Ether', chainId: 'evm:1', decimals: 18, logoUrl: logo('ETH') },
   { id: 'evm:1:USDC', symbol: 'USDC', name: 'USD Coin', chainId: 'evm:1', decimals: 6, logoUrl: logo('USDC'), contractAddress: '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48' },

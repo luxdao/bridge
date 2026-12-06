@@ -59,6 +59,8 @@
   --bridge-success-soft: rgba(74, 222, 128, 0.1);
   --bridge-success-border: rgba(74, 222, 128, 0.3);
   --bridge-warning: #fbbf24;
+  --bridge-warning-soft: rgba(251, 191, 36, 0.1);
+  --bridge-warning-border: rgba(251, 191, 36, 0.35);
 
   /* Radii. */
   --bridge-radius: 16px;

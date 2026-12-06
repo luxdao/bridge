@@ -303,6 +303,7 @@ export const SwapForm: FC<SwapFormProps> = ({ swap, wallet, transfers }) => {
       return 'Source and destination must differ'
     }
     if (swap.quoting) return 'Fetching quote…'
+    if (swap.backendDegraded) return 'Quote service unavailable'
     if (!swap.quote) return 'Enter an amount'
     if (sourceIsEvm && !sourceAddress) return 'Connect wallet to bridge'
     if (!destOk) return `Enter ${swap.toChain.name} destination address`
@@ -473,7 +474,7 @@ export const SwapForm: FC<SwapFormProps> = ({ swap, wallet, transfers }) => {
         </div>
       ) : null}
 
-      {swap.quoteError ? (
+      {swap.quoteError && !swap.backendDegraded ? (
         <div style={errorBox}>{swap.quoteError}</div>
       ) : null}
 
@@ -481,8 +482,9 @@ export const SwapForm: FC<SwapFormProps> = ({ swap, wallet, transfers }) => {
         <div style={noticeBox}>
           <span style={noticeBadge}>2 approvals</span>
           <span>
-            Release needs Lux and {cosigners.join(' and ')} to approve, not
-            either one alone.
+            Release needs{' '}
+            {(cfg.brand?.name || 'Lux').replace(/\s*bridge\s*$/i, '').trim() || 'Lux'}{' '}
+            and {cosigners.join(' and ')} to approve, not either one alone.
           </span>
         </div>
       ) : null}

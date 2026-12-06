@@ -105,6 +105,68 @@ const footerCode: React.CSSProperties = {
   color: 'var(--bridge-text-muted)',
 }
 
+const degradedBanner: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 8,
+  padding: '14px 16px',
+  background: 'var(--bridge-warning-soft)',
+  border: '1px solid var(--bridge-warning-border)',
+  borderRadius: 'var(--bridge-radius-md)',
+  color: 'var(--bridge-text)',
+}
+
+const degradedHeader: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  fontSize: 13,
+  fontWeight: 600,
+  color: 'var(--bridge-warning)',
+}
+
+const degradedDot: React.CSSProperties = {
+  width: 8,
+  height: 8,
+  borderRadius: '50%',
+  background: 'var(--bridge-warning)',
+  flexShrink: 0,
+}
+
+const degradedBody: React.CSSProperties = {
+  margin: 0,
+  fontSize: 'var(--bridge-note-size)',
+  lineHeight: 1.55,
+  color: 'var(--bridge-text-muted)',
+}
+
+const degradedActions: React.CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 10,
+  marginTop: 2,
+}
+
+const degradedRetryBtn: React.CSSProperties = {
+  background: 'var(--bridge-bg-input)',
+  border: '1px solid var(--bridge-warning-border)',
+  color: 'var(--bridge-text)',
+  borderRadius: 'var(--bridge-radius-pill)',
+  padding: '6px 12px',
+  fontSize: 12,
+  fontWeight: 600,
+  cursor: 'pointer',
+}
+
+const degradedStatusLink: React.CSSProperties = {
+  color: 'var(--bridge-warning)',
+  fontSize: 12,
+  fontWeight: 500,
+  textDecoration: 'underline',
+  textUnderlineOffset: 3,
+}
+
 /**
  * Inner BridgeApp tree — runs *inside* WagmiProvider so the wallet hooks
  * have a wagmi context to read.
@@ -148,6 +210,12 @@ const BridgeAppInner: FC = () => {
 
   const supportEmail = cfg.brand?.supportEmail
   const docsUrl = cfg.brand?.docsUrl
+  const statusUrl = cfg.brand?.statusUrl
+  const brandTitle = cfg.brand?.name ?? 'Bridge'
+  const chainMeta =
+    cfg.brand?.chainId && cfg.brand?.nativeCurrency
+      ? `Chain ${cfg.brand.chainId} · ${cfg.brand.nativeCurrency}`
+      : null
   const env = cfg.env
 
   return (
@@ -156,12 +224,49 @@ const BridgeAppInner: FC = () => {
       <main style={main}>
         <div style={stack}>
           <div>
-            <h1 style={title}>Bridge</h1>
+            <h1 style={title}>{brandTitle}</h1>
             <p style={intro}>
               Move an asset from one chain to another. Name the two chains and
               an amount, and this quotes the crossing before you commit to it.
             </p>
           </div>
+          {swap.backendDegraded ? (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="bridge-degraded-banner"
+              style={degradedBanner}
+            >
+              <div style={degradedHeader}>
+                <span style={degradedDot} aria-hidden />
+                <span>Quote service temporarily degraded</span>
+              </div>
+              <p style={degradedBody}>
+                Live bridge quotes returned HTTP 503. Chain selection and wallet
+                connections remain available — retry shortly or check service
+                status before submitting a transfer.
+              </p>
+              <div style={degradedActions}>
+                <button
+                  type="button"
+                  style={degradedRetryBtn}
+                  onClick={swap.retryQuote}
+                >
+                  Retry quote
+                </button>
+                {statusUrl ? (
+                  <a
+                    href={statusUrl}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    style={degradedStatusLink}
+                  >
+                    Check network status
+                  </a>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
           <SwapForm swap={swap} wallet={wallet} transfers={transfers} />
           <TransferStatus transfers={transfers.transfers} />
         </div>
@@ -189,6 +294,25 @@ const BridgeAppInner: FC = () => {
           </p>
           <p style={{ margin: '10px 0 0' }}>
             Network <span style={footerCode}>{env}</span>
+            {chainMeta ? (
+              <>
+                {' · '}
+                <span style={footerCode}>{chainMeta}</span>
+              </>
+            ) : null}
+            {statusUrl ? (
+              <>
+                {' · '}
+                <a
+                  href={statusUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  style={footerLink}
+                >
+                  Status
+                </a>
+              </>
+            ) : null}
             {supportEmail ? (
               <>
                 {' · '}

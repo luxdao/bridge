@@ -56,6 +56,10 @@ export interface SwapState {
   quoting: boolean
   /** Last-fetched quote error, when applicable. */
   quoteError: string | null
+  /** True when /api/quote returned HTTP 503 (quote backend unavailable). */
+  backendDegraded: boolean
+  /** Trigger an immediate retry of the active quote request. */
+  retryQuote: () => void
   /**
    * Whether the quote / swap should include destination-chain gas top-up
    * ("refuel"). The server treats this as a hint that the user wants to
@@ -112,6 +116,12 @@ function serverMessage(err: BridgeApiError): string | undefined {
   return undefined
 }
 
+function isBackendUnavailableError(err: BridgeApiError): boolean {
+  if (err.status === 503) return true
+  const code = serverMessage(err)
+  return code === 'backend_unavailable' || code === 'bchain_unavailable'
+}
+
 /**
  * Pick a sensible default chain ID — Lux first (the canonical source),
  * Ethereum second (the canonical destination), else the first chain in the
@@ -127,14 +137,17 @@ export function useSwap(): SwapState {
   const cfg = getConfig()
   const { chains, assets, isLoading: networksLoading } = useNetworks()
 
+  const preferredSourceId = cfg.brand?.defaultSourceChainId || 'lux:96369'
+  const preferredDestId = preferredSourceId === 'evm:1' ? 'lux:96369' : 'evm:1'
+
   // Selection state is stored as IDs, not full Chain/Asset objects. The
   // resolved objects are derived via useMemo over the registry so they
   // stay fresh even when DEFAULT_CHAINS swaps in for the API response.
   const [fromChainId, setFromChainId] = useState<string>(() =>
-    pickDefaultId(chains, 'lux:96369'),
+    pickDefaultId(chains, preferredSourceId),
   )
   const [toChainId, setToChainId] = useState<string>(() =>
-    pickDefaultId(chains, 'evm:1'),
+    pickDefaultId(chains, preferredDestId),
   )
 
   // Initial asset choice — first asset on each chain. Same ID-based pattern.
@@ -151,6 +164,12 @@ export function useSwap(): SwapState {
   const [quote, setQuote] = useState<Quote | null>(null)
   const [quoting, setQuoting] = useState(false)
   const [quoteError, setQuoteError] = useState<string | null>(null)
+  const [backendDegraded, setBackendDegraded] = useState(false)
+  const [retryNonce, setRetryNonce] = useState(0)
+
+  const retryQuote = useCallback(() => {
+    setRetryNonce((n) => n + 1)
+  }, [])
 
   // Resolved (Chain, Asset) objects from the current registry.
   const fromChain = useMemo<Chain>(
@@ -330,18 +349,27 @@ export function useSwap(): SwapState {
             minOut: sq.min_receive_amount,
           })
           setQuoteError(null)
+          setBackendDegraded(false)
         })
         .catch((err: unknown) => {
           if (ctl.signal.aborted) return
           if (err instanceof BridgeApiError) {
-            // Prefer what the server said. A 4xx from /api/quote names the
-            // actual problem — "no bridge route between LBTC and ZETH" — and
-            // the picker offers every network for every source, so an
-            // unroutable pair is a normal thing for someone to land on rather
-            // than an edge case. "Quote failed (400)" told them a request had
-            // failed without telling them the route does not exist, which reads
-            // as the site being broken.
-            setQuoteError(serverMessage(err) ?? `Quote failed (${err.status})`)
+            if (isBackendUnavailableError(err)) {
+              setBackendDegraded(true)
+              setQuoteError(
+                'Live quote service is temporarily unavailable (HTTP 503). Retry shortly.',
+              )
+            } else {
+              setBackendDegraded(false)
+              // Prefer what the server said. A 4xx from /api/quote names the
+              // actual problem — "no bridge route between LBTC and ZETH" — and
+              // the picker offers every network for every source, so an
+              // unroutable pair is a normal thing for someone to land on rather
+              // than an edge case. "Quote failed (400)" told them a request had
+              // failed without telling them the route does not exist, which reads
+              // as the site being broken.
+              setQuoteError(serverMessage(err) ?? `Quote failed (${err.status})`)
+            }
           } else if (err instanceof Error && err.name === 'AbortError') {
             // Aborted by a newer keystroke — silent.
             return
@@ -374,6 +402,7 @@ export function useSwap(): SwapState {
     fromAsset.symbol,
     toAsset.symbol,
     cfg.apiHost,
+    retryNonce,
   ])
 
   return {
@@ -387,6 +416,8 @@ export function useSwap(): SwapState {
     quote,
     quoting,
     quoteError,
+    backendDegraded,
+    retryQuote,
     refuel,
     networksLoading,
     setFromChain: setFromChainSafe,

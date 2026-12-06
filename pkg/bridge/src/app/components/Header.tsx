@@ -101,6 +101,10 @@ export const Header: FC<HeaderProps> = ({ wallet, fromChain }) => {
   const logo = cfg.brand?.logoUrl
   const initial = name.charAt(0).toUpperCase()
   const live = cfg.env === 'mainnet'
+  const chainChip =
+    cfg.brand?.chainId && cfg.brand?.nativeCurrency
+      ? `Chain ${cfg.brand.chainId} · ${cfg.brand.nativeCurrency}`
+      : null
   return (
     <header style={header}>
       <div style={brand}>
@@ -117,6 +121,7 @@ export const Header: FC<HeaderProps> = ({ wallet, fromChain }) => {
         )}
         <span style={brandName}>{name}</span>
         <span style={live ? chipLive : chip}>{cfg.env}</span>
+        {chainChip ? <span style={chip}>{chainChip}</span> : null}
       </div>
       <div style={right}>
         <WalletConnect wallet={wallet} fromChain={fromChain} />

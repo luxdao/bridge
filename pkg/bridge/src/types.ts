@@ -32,6 +32,14 @@ export interface BrandConfig {
   supportEmail?: string
   /** Optional documentation link. */
   docsUrl?: string
+  /** Optional status page URL shown in degraded-backend notices & footer. */
+  statusUrl?: string
+  /** Canonical home EVM chain ID for this tenant (e.g. 36963 for Hanzo, 96369 for Lux). */
+  chainId?: number
+  /** Canonical native currency symbol for this tenant (e.g. 'AI' for Hanzo, 'LUX' for Lux). */
+  nativeCurrency?: string
+  /** Preferred initial source chain ID in the bridge form (e.g. 'evm:36963', 'lux:96369'). */
+  defaultSourceChainId?: string
 }
 
 /**

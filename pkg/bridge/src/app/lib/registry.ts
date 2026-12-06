@@ -110,6 +110,7 @@ function toBridgeId(entry: ChainEntry, family: ChainFamily): string {
  */
 const INTERNAL_NAME: Record<string, string> = {
   'lux:96369': 'LUX_MAINNET',
+  'evm:36963': 'HANZO_MAINNET',
   'evm:1': 'ETHEREUM_MAINNET',
   'evm:42161': 'ARBITRUM_MAINNET',
   'evm:8453': 'BASE_MAINNET',
@@ -153,6 +154,24 @@ export function buildDefaultChains(): Chain[] {
   const chains = allChains()
     .filter((c) => c.mainnet && BRIDGE_SUPPORTED.has(c.id))
     .map(toBridgeChain)
+
+  // Ensure Hanzo Network (Chain 36963, native AI) is always present in the
+  // static fallback so white-label Hanzo hosts can select it before /api/networks
+  // responds or when the backend is degraded.
+  if (!chains.some((c) => c.id === 'evm:36963')) {
+    chains.push({
+      id: 'evm:36963',
+      internalName: 'HANZO_MAINNET',
+      name: 'Hanzo',
+      symbol: 'AI',
+      decimals: 18,
+      family: 'evm',
+      evmChainId: 36963,
+      isTestnet: false,
+      isFeatured: true,
+      logoUrl: CHAIN_LOGOS['evm:36963'],
+    })
+  }
 
   // Lux first.
   chains.sort((a, b) => {

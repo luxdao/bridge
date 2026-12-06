@@ -92,6 +92,10 @@ const ZOO_SVG = svg(
   '<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><circle cx="16" cy="16" r="16" fill="#2e7d32"/><text x="16" y="22" font-family="Arial Black, sans-serif" font-weight="900" font-size="16" fill="#fff" text-anchor="middle">Z</text></svg>',
 )
 
+const HANZO_SVG = svg(
+  '<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><rect width="512" height="512" rx="64" fill="#000"/><g transform="translate(64,64) scale(5.73)"><path d="M22.21 67V44.64H0V67H22.21Z" fill="#fff"/><path d="M66.7 22.32H22.25L0.09 44.64H44.46L66.7 22.32Z" fill="#fff"/><path d="M22.21 0H0V22.32H22.21V0Z" fill="#fff"/><path d="M66.72 0H44.51V22.32H66.72V0Z" fill="#fff"/><path d="M66.72 67V44.64H44.51V67H66.72Z" fill="#fff"/></g></svg>',
+)
+
 const CELO_SVG = svg(
   '<svg viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg"><circle cx="16" cy="16" r="16" fill="#fbcc5c"/><rect x="8" y="8" width="12" height="12" stroke="#000" stroke-width="2.4" fill="none"/><rect x="12" y="12" width="12" height="12" stroke="#000" stroke-width="2.4" fill="none"/></svg>',
 )
@@ -139,6 +143,8 @@ export const CHAIN_LOGOS: Record<string, string> = {
   'cardano:mainnet': ADA_SVG,
   'evm:56': BNB_SVG,            // Binance Smart Chain
   'evm:43114': AVAX_SVG,        // Avalanche C-Chain
+  'evm:36963': HANZO_SVG,       // Hanzo Network Mainnet
+  'evm:36962': HANZO_SVG,       // Hanzo Network Testnet
   'evm:200200': ZOO_SVG,        // Zoo
   'evm:42220': CELO_SVG,        // Celo
   'evm:100': GNO_SVG,           // Gnosis Chain
@@ -151,6 +157,7 @@ export const CHAIN_LOGOS: Record<string, string> = {
 
 export const ASSET_LOGOS: Record<string, string> = {
   LUX: LUX_SVG,
+  AI: HANZO_SVG,
   ETH: ETH_SVG,
   WETH: ETH_SVG,
   USDC: USDC_SVG,

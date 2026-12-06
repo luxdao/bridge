@@ -171,5 +171,68 @@ describe('useSwap', () => {
       timeout: 1_000,
     })
     expect(result.current.quoteError).toBe('Quote failed (400)')
+    expect(result.current.backendDegraded).toBe(false)
+  })
+
+  it('marks backendDegraded on HTTP 503 /api/quote and recovers on retryQuote()', async () => {
+    mockOnce(
+      {
+        error: 'backend_unavailable',
+        detail: 'set BRIDGE_BACKEND_URL to enable swap/quote/explorer routes',
+      },
+      false,
+      503,
+    )
+    const { result } = renderHook(() => useSwap(), { wrapper: makeTestWrapper() })
+
+    act(() => {
+      result.current.setAmount('10')
+    })
+
+    await waitFor(() => expect(result.current.backendDegraded).toBe(true), {
+      timeout: 1_000,
+    })
+    expect(result.current.quoteError).toContain('HTTP 503')
+    expect(result.current.quoteError).not.toContain('backend_unavailable')
+
+    mockOnce({
+      data: {
+        quote: {
+          receive_amount: 9.9,
+          min_receive_amount: 9.65,
+          blockchain_fee: 0.001,
+          service_fee: 0.01,
+          avg_completion_time: '00:02:00',
+          total_fee: 0.1,
+          total_fee_in_usd: 0.1,
+          slippage: 0.025,
+        },
+      },
+    })
+    act(() => {
+      result.current.retryQuote()
+    })
+    await waitFor(() => expect(result.current.backendDegraded).toBe(false), {
+      timeout: 1_000,
+    })
+    expect(result.current.quote?.outAmount).toBeCloseTo(9.9, 6)
+  })
+
+  it('honors brand.defaultSourceChainId for white-label hosts (Hanzo evm:36963)', () => {
+    setConfig({
+      apiHost: 'https://bridge.hanzo.network',
+      env: 'mainnet',
+      brand: {
+        name: 'Hanzo Bridge',
+        chainId: 36963,
+        nativeCurrency: 'AI',
+        defaultSourceChainId: 'evm:36963',
+        statusUrl: 'https://status.hanzo.ai',
+      },
+    })
+    const { result } = renderHook(() => useSwap(), { wrapper: makeTestWrapper() })
+    expect(result.current.fromChain.id).toBe('evm:36963')
+    expect(result.current.fromAsset.symbol).toBe('AI')
+    expect(result.current.toChain.id).toBe('evm:1')
   })
 })
