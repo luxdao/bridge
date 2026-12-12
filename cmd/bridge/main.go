@@ -366,7 +366,7 @@ func main() {
 	// natives everywhere); operators add custom tokens via a future
 	// config-file flag if needed.
 	tokenRegistry := tokens.DefaultRegistry()
-	cfgTokensAdded := registerConfigTokens(tokenRegistry, cfg.Tokens)
+	cfgTokensAdded := registerConfigTokens(tokenRegistry, cfg.Deployable())
 	logger.Info("token registry loaded",
 		"size", tokenRegistry.Size(),
 		"config_tokens", cfgTokensAdded,

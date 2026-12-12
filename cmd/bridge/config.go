@@ -117,6 +117,30 @@ func (c Config) findToken(network, asset string) (Token, bool) {
 	return Token{}, false
 }
 
+// Deployable is the token rows the registry may hold.
+//
+// An empty contract means "the chain's native coin" to the registry, so a
+// row naming any other asset with no contract yet — a token declared ahead
+// of its deployment — would be read as the native coin: a deposit check
+// would ask eth_getBalance and a payout would send gas. Such a row is
+// listed (its flags keep it off) and kept out of the registry until its
+// contract is filled.
+func (c Config) Deployable() []Token {
+	native := map[string]string{}
+	for _, n := range c.Networks {
+		native[strings.ToUpper(n.InternalName)] = n.NativeCurrency
+	}
+	out := make([]Token, 0, len(c.Tokens))
+	for _, t := range c.Tokens {
+		coin, known := native[strings.ToUpper(t.Network)]
+		if t.Contract == "" && known && !strings.EqualFold(t.Asset, coin) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 // gatedFamily reports whether a network routes to a wired NON-EVM family
 // (BTC/SOL/TON/XRP/DOT). Those families are default-DENY for the deposit /
 // withdrawal gate: a move REQUIRES an explicitly-enabled (network, asset) row.

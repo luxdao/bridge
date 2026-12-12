@@ -769,3 +769,22 @@ All files reference the same knowledge base. Updates here propagate to all AI sy
 ---
 
 **Note**: This file serves as the single source of truth for all AI assistants working on this project.
+
+## Hanzo corridor — AI, WAI, SI (declared, dormant)
+
+Hanzo 36963 is home for AI (native coin; WAI its wrapper) and SI (governance).
+Lux C 96369 carries one bridged representation of each: `BridgedAI` /
+`BridgedSI`, LRC20B in `@luxfi/standard` `contracts/bridge/collateral/`,
+symbols AI and SI, MINTER_ROLE held by the Teleporter only.
+
+`cmd/bridge/networks.mainnet.yaml` declares the four ERC-20 rows with
+`contract: ""` and both flags false. An empty contract means "native" to the
+token registry, so `Config.Deployable()` keeps a non-native row without a
+contract out of it, and `TestUndeployedTokensAreDormant` fails any such row
+that is not off both ways. `manifests/chains/lux-hanzo.yaml` names the
+wrappers by contract path; addresses resolve from `kms://teleport/...`.
+
+To open at mainnet: fill each `contract` from the deployment record (WAI and
+SI on Hanzo, BridgedAI and BridgedSI on Lux), grant the Teleporter MINTER_ROLE
+on both bridged tokens, drop the two flags, and roll the out-of-band
+`lux-bridge-config` ConfigMap (it is not declared in universe).

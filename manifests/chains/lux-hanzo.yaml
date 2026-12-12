@@ -1,12 +1,21 @@
 # Lux Hanzo Chain — Teleport Chain Manifest
 # Schema: ../schema.yaml v1.0.0
 #
-# Hanzo AI L1 subnet on Lux. Uses Warp messaging for native bridging.
+# Hanzo L1 on Lux. Uses Warp messaging for native bridging.
+#
+# Hanzo is home for both assets: AI is the native coin (WAI its wrapper for
+# contracts and pools) and SI the governance token. Lux C-Chain holds one
+# bridged representation of each, LRC20B from @luxfi/standard whose mint and
+# burn belong to the Teleporter alone. Nothing is minted on Hanzo by the
+# bridge; a return burns on Lux and releases from the Hanzo vault.
+#
+# tier is bidirectional, not yield_enabled: no Hanzo strategy contract exists
+# in @luxfi/standard, and a tier naming one would route deposits to nothing.
 
 chain_id: 36963
 name: "Lux Hanzo"
 class: lux_native
-tier: yield_enabled
+tier: bidirectional
 
 signer:
   protocol: bls
@@ -25,16 +34,20 @@ finality:
   stale_attestation_seconds: 86400
 
 assets:
-  - ticker: HANZO
+  - ticker: AI
     decimals: 18
     recipient_encoding: evm_address
     wrapper:
-      symbol: LHANZO
-      contract: "liquid/tokens/LHANZO.sol"
+      symbol: AI
+      contract: "bridge/collateral/AI.sol"
       decimals: 18
-    strategy:
-      name: HanzoStakingStrategy
-      contract: "bridge/teleport/strategies/HanzoStakingStrategy.sol"
+  - ticker: SI
+    decimals: 18
+    recipient_encoding: evm_address
+    wrapper:
+      symbol: SI
+      contract: "bridge/collateral/SI.sol"
+      decimals: 18
 
 adapter:
   deposit_method: event_log

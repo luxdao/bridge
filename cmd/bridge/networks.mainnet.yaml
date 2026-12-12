@@ -289,6 +289,47 @@ tokens:
     name: Hanzo
     decimals: 18
     network: HANZO_MAINNET
+
+  # Hanzo <-> Lux corridor for AI and SI. Hanzo (36963) is home: AI is its
+  # native coin, WAI the wrapper the DEX trades, SI the governance token. Lux C
+  # carries one bridged representation of each — BridgedAI / BridgedSI, LRC20B
+  # in @luxfi/standard contracts/bridge/collateral/, symbols AI and SI, minted
+  # and burned only by the bridge's MINTER_ROLE.
+  #
+  # Dormant until mainnet: an empty contract means "native" to the token
+  # registry, so a row with no contract yet is kept out of it (see
+  # Config.Deployable) and both flags stay false. To open the corridor, fill
+  # each contract from the deployment record, remove both flags, and roll the
+  # lux-bridge-config ConfigMap.
+  - asset: WAI
+    name: Wrapped AI
+    decimals: 18
+    network: HANZO_MAINNET
+    contract: ""
+    isDepositEnabled: false
+    isWithdrawalEnabled: false
+  - asset: SI
+    name: Hanzo SI
+    decimals: 18
+    network: HANZO_MAINNET
+    contract: ""
+    isDepositEnabled: false
+    isWithdrawalEnabled: false
+  - asset: AI
+    name: Hanzo AI
+    decimals: 18
+    network: LUX_MAINNET
+    contract: ""
+    isDepositEnabled: false
+    isWithdrawalEnabled: false
+  - asset: SI
+    name: Hanzo SI
+    decimals: 18
+    network: LUX_MAINNET
+    contract: ""
+    isDepositEnabled: false
+    isWithdrawalEnabled: false
+
   - asset: PARS
     name: Pars
     decimals: 18
