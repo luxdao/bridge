@@ -87,15 +87,21 @@ type RefundDriver struct {
 	// perBalanceTimeout caps each eth_getBalance call.
 	perBalanceTimeout time.Duration
 
+	// fence optionally gates every refund tick, MPC signing ceremony, source
+	// broadcast, and store write behind a monotonic Quasar HA single-writer lease.
+	fence WriterFence
+
 	running atomic.Bool
 
-	ticks      atomic.Uint64
-	candidates atomic.Uint64
-	successes  atomic.Uint64
-	failures   atomic.Uint64
-	listErrors atomic.Uint64
+	ticks       atomic.Uint64
+	candidates  atomic.Uint64
+	successes   atomic.Uint64
+	failures    atomic.Uint64
+	listErrors  atomic.Uint64
+	fencedSkips atomic.Uint64
+	lastEpoch   atomic.Uint64
 
-	stopOnce      sync.Once
+	cancelMu      sync.Mutex
 	cancelRunning context.CancelFunc
 }
 
@@ -150,26 +156,34 @@ func NewRefundDriver(
 	}
 }
 
+// SetFence attaches a Quasar HA WriterFence so refund sweeps only execute
+// while this replica holds an active, unexpired single-writer lease.
+func (d *RefundDriver) SetFence(f WriterFence) { d.fence = f }
+
 // Running reports whether the driver loop is active.
 func (d *RefundDriver) Running() bool { return d.running.Load() }
 
 // RefundDriverStats is a point-in-time view of the driver's counters.
 type RefundDriverStats struct {
-	Ticks      uint64 `json:"ticks"`
-	Candidates uint64 `json:"candidates"`
-	Successes  uint64 `json:"successes"`
-	Failures   uint64 `json:"failures"`
-	ListErrors uint64 `json:"list_errors"`
+	Ticks       uint64 `json:"ticks"`
+	Candidates  uint64 `json:"candidates"`
+	Successes   uint64 `json:"successes"`
+	Failures    uint64 `json:"failures"`
+	ListErrors  uint64 `json:"list_errors"`
+	FencedSkips uint64 `json:"fenced_skips,omitempty"`
+	LastEpoch   uint64 `json:"last_epoch,omitempty"`
 }
 
 // Stats returns a point-in-time snapshot.
 func (d *RefundDriver) Stats() RefundDriverStats {
 	return RefundDriverStats{
-		Ticks:      d.ticks.Load(),
-		Candidates: d.candidates.Load(),
-		Successes:  d.successes.Load(),
-		Failures:   d.failures.Load(),
-		ListErrors: d.listErrors.Load(),
+		Ticks:       d.ticks.Load(),
+		Candidates:  d.candidates.Load(),
+		Successes:   d.successes.Load(),
+		Failures:    d.failures.Load(),
+		ListErrors:  d.listErrors.Load(),
+		FencedSkips: d.fencedSkips.Load(),
+		LastEpoch:   d.lastEpoch.Load(),
 	}
 }
 
@@ -181,8 +195,15 @@ func (d *RefundDriver) Run(ctx context.Context) error {
 	defer d.running.Store(false)
 
 	ctx, cancel := context.WithCancel(ctx)
+	d.cancelMu.Lock()
 	d.cancelRunning = cancel
-	defer cancel()
+	d.cancelMu.Unlock()
+	defer func() {
+		d.cancelMu.Lock()
+		d.cancelRunning = nil
+		d.cancelMu.Unlock()
+		cancel()
+	}()
 
 	if d.logger != nil {
 		d.logger.Info("refund driver started",
@@ -211,17 +232,41 @@ func (d *RefundDriver) Run(ctx context.Context) error {
 
 // Stop signals shutdown. Idempotent.
 func (d *RefundDriver) Stop() {
-	d.stopOnce.Do(func() {
-		if d.cancelRunning != nil {
-			d.cancelRunning()
+	d.cancelMu.Lock()
+	cancel := d.cancelRunning
+	d.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (d *RefundDriver) checkFence(ctx context.Context) (context.Context, bool) {
+	if d.fence == nil {
+		return ctx, true
+	}
+	epoch, ok := d.fence.FencingToken()
+	if !ok {
+		d.fencedSkips.Add(1)
+		return ctx, false
+	}
+	if ctxEpoch, has := FencingEpochFromContext(ctx); has {
+		if err := d.fence.VerifyEpoch(ctxEpoch); err != nil {
+			d.fencedSkips.Add(1)
+			return ctx, false
 		}
-	})
+	}
+	d.lastEpoch.Store(epoch)
+	return WithFencingEpoch(ctx, epoch), true
 }
 
 // Tick runs a single iteration. Exported for tests.
 func (d *RefundDriver) Tick(ctx context.Context) { d.tick(ctx) }
 
 func (d *RefundDriver) tick(ctx context.Context) {
+	ctx, ok := d.checkFence(ctx)
+	if !ok {
+		return
+	}
 	d.ticks.Add(1)
 	swaps, err := d.store.List(ctx, SwapFilter{Status: SwapStatusBroadcasting})
 	if err != nil {
@@ -234,6 +279,9 @@ func (d *RefundDriver) tick(ctx context.Context) {
 	now := time.Now().UTC()
 	for _, sw := range swaps {
 		if ctx.Err() != nil {
+			return
+		}
+		if ctx, ok = d.checkFence(ctx); !ok {
 			return
 		}
 		if !d.shouldRefund(sw, now) {
@@ -347,6 +395,9 @@ func (d *RefundDriver) refundOne(ctx context.Context, sw *Swap) {
 	}
 
 	// Step 4 — MPC sign the sighash.
+	if _, ok := d.checkFence(ctx); !ok {
+		return
+	}
 	sigCtx, cancelSig := context.WithTimeout(ctx, d.perSignTimeout)
 	res, err := d.signer.SignForWallet(sigCtx, walletID, fmt.Sprintf("0x%x", unsigned.SigHash))
 	cancelSig()
@@ -368,6 +419,9 @@ func (d *RefundDriver) refundOne(ctx context.Context, sw *Swap) {
 	}
 
 	// Step 6 — broadcast on the source chain.
+	if _, ok := d.checkFence(ctx); !ok {
+		return
+	}
 	pushCtx, cancelPush := context.WithTimeout(ctx, d.perBroadcastTimeout)
 	bres, err := d.bcaster.Broadcast(pushCtx, sw.SourceNetwork, rawTx)
 	cancelPush()

@@ -68,6 +68,11 @@ type DepositWatcher struct {
 	// (legacy "keep pending forever" behaviour, preserved for back-compat).
 	expireAfter time.Duration
 
+	// fence optionally gates every watcher tick and store write behind a
+	// monotonic Quasar HA single-writer lease. Nil preserves standalone
+	// single-replica behavior.
+	fence WriterFence
+
 	// running flips to true on Run + back to false on context cancel.
 	// Exported via Running() so /health and tests can observe.
 	running atomic.Bool
@@ -79,7 +84,9 @@ type DepositWatcher struct {
 	checkErrors   atomic.Uint64
 	listErrors    atomic.Uint64
 	expired       atomic.Uint64
-	stopOnce      sync.Once
+	fencedSkips   atomic.Uint64
+	lastEpoch     atomic.Uint64
+	cancelMu      sync.Mutex
 	cancelRunning context.CancelFunc
 }
 
@@ -127,6 +134,10 @@ func (w *DepositWatcher) SetExpireAfter(d time.Duration) {
 	w.expireAfter = d
 }
 
+// SetFence attaches a Quasar HA WriterFence so the watcher only polls and
+// mutates swaps while holding an active, unexpired single-writer lease.
+func (w *DepositWatcher) SetFence(f WriterFence) { w.fence = f }
+
 // Running reports whether the watcher loop is active.
 func (w *DepositWatcher) Running() bool { return w.running.Load() }
 
@@ -144,7 +155,9 @@ type WatcherStats struct {
 	// Non-zero on a healthy bridge means real users abandoned their
 	// quotes (or someone is spamming the create endpoint); a sudden
 	// spike is a smell (UX regression on the deposit step?).
-	Expired uint64 `json:"expired"`
+	Expired     uint64 `json:"expired"`
+	FencedSkips uint64 `json:"fenced_skips,omitempty"`
+	LastEpoch   uint64 `json:"last_epoch,omitempty"`
 }
 
 // Stats snapshots the current counters. Safe for concurrent reads.
@@ -156,6 +169,8 @@ func (w *DepositWatcher) Stats() WatcherStats {
 		CheckErrors: w.checkErrors.Load(),
 		ListErrors:  w.listErrors.Load(),
 		Expired:     w.expired.Load(),
+		FencedSkips: w.fencedSkips.Load(),
+		LastEpoch:   w.lastEpoch.Load(),
 	}
 }
 
@@ -170,8 +185,15 @@ func (w *DepositWatcher) Run(ctx context.Context) error {
 	defer w.running.Store(false)
 
 	ctx, cancel := context.WithCancel(ctx)
+	w.cancelMu.Lock()
 	w.cancelRunning = cancel
-	defer cancel()
+	w.cancelMu.Unlock()
+	defer func() {
+		w.cancelMu.Lock()
+		w.cancelRunning = nil
+		w.cancelMu.Unlock()
+		cancel()
+	}()
 
 	if w.logger != nil {
 		w.logger.Info("deposit watcher started",
@@ -206,11 +228,31 @@ func (w *DepositWatcher) Run(ctx context.Context) error {
 // Stop signals the watcher to shut down. Safe to call multiple times.
 // Idempotent — secondary calls are no-ops.
 func (w *DepositWatcher) Stop() {
-	w.stopOnce.Do(func() {
-		if w.cancelRunning != nil {
-			w.cancelRunning()
+	w.cancelMu.Lock()
+	cancel := w.cancelRunning
+	w.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (w *DepositWatcher) checkFence(ctx context.Context) (context.Context, bool) {
+	if w.fence == nil {
+		return ctx, true
+	}
+	epoch, ok := w.fence.FencingToken()
+	if !ok {
+		w.fencedSkips.Add(1)
+		return ctx, false
+	}
+	if ctxEpoch, has := FencingEpochFromContext(ctx); has {
+		if err := w.fence.VerifyEpoch(ctxEpoch); err != nil {
+			w.fencedSkips.Add(1)
+			return ctx, false
 		}
-	})
+	}
+	w.lastEpoch.Store(epoch)
+	return WithFencingEpoch(ctx, epoch), true
 }
 
 // Tick runs a single watcher iteration. Exported so tests can drive
@@ -219,6 +261,10 @@ func (w *DepositWatcher) Tick(ctx context.Context) { w.tick(ctx) }
 
 // tick lists the pending swaps and checks each one's deposit address.
 func (w *DepositWatcher) tick(ctx context.Context) {
+	ctx, ok := w.checkFence(ctx)
+	if !ok {
+		return
+	}
 	w.ticks.Add(1)
 	swaps, err := w.store.List(ctx, SwapFilter{Status: SwapStatusUserDepositPending})
 	if err != nil {
@@ -237,6 +283,9 @@ func (w *DepositWatcher) tick(ctx context.Context) {
 	now := time.Now().UTC()
 	for _, sw := range swaps {
 		if ctx.Err() != nil {
+			return
+		}
+		if ctx, ok = w.checkFence(ctx); !ok {
 			return
 		}
 		// Deposit check first — a deposit that just landed should

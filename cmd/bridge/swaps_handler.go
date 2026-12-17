@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -150,7 +151,46 @@ type envelope struct {
 // accepted (so the TS SDK works unchanged) but NOT acted on — the
 // MPC pipeline supersedes the teleporter dispatch (see
 // architecture_mpc_vs_teleporter memory).
+// requireWriterLeader fails closed with 503 Service Unavailable when Quasar HA
+// is wired and this replica does not currently hold the active single-writer
+// lease. When authorized, it returns a context stamped with the active
+// monotonic fencing epoch.
+func (a *API) requireWriterLeader(c *zip.Ctx) (context.Context, bool, error) {
+	if a.writerFence == nil {
+		return c.Context(), true, nil
+	}
+	epoch, ok := a.writerFence.FencingToken()
+	if !ok {
+		return nil, false, a.notLeaderResponse(c)
+	}
+	return WithFencingEpoch(c.Context(), epoch), true, nil
+}
+
+func (a *API) notLeaderResponse(c *zip.Ctx) error {
+	payload := map[string]any{
+		"error":  "not_leader",
+		"detail": "bridge replica is not the active Quasar single-writer leader",
+	}
+	if a.haStatus != nil {
+		st := a.haStatus.Status()
+		payload["role"] = st.Role
+		payload["epoch"] = st.Epoch
+		payload["quorum_degraded"] = st.QuorumDegraded
+		if st.LeaderID != "" {
+			payload["leader_id"] = st.LeaderID
+		}
+		if st.LeaderAddr != "" {
+			payload["leader_addr"] = st.LeaderAddr
+		}
+	}
+	return c.JSON(http.StatusServiceUnavailable, payload)
+}
+
 func (a *API) swapsCreateNative(c *zip.Ctx) error {
+	writeCtx, ok, err := a.requireWriterLeader(c)
+	if !ok {
+		return err
+	}
 	var req createSwapReq
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]string{
@@ -343,7 +383,10 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 		swap.MinReceiveAmount = q.MinReceiveAmount
 		swap.ServiceFee = q.ServiceFee
 	}
-	if err := a.store.Create(c.Context(), swap); err != nil {
+	if err := a.store.Create(writeCtx, swap); err != nil {
+		if errors.Is(err, ErrNotWriterLeader) || errors.Is(err, ErrStaleFencingEpoch) {
+			return a.notLeaderResponse(c)
+		}
 		return c.JSON(http.StatusInternalServerError, map[string]string{
 			"error":  "store_failed",
 			"detail": err.Error(),
@@ -366,6 +409,9 @@ func (a *API) swapsListNative(c *zip.Ctx) error {
 	}
 	swaps, err := a.store.List(c.Context(), filter)
 	if err != nil {
+		if errors.Is(err, ErrNotWriterLeader) || errors.Is(err, ErrStaleFencingEpoch) {
+			return a.notLeaderResponse(c)
+		}
 		return c.JSON(http.StatusInternalServerError, map[string]string{
 			"error":  "store_failed",
 			"detail": err.Error(),
@@ -531,6 +577,10 @@ type adminInjectRawTxReq struct {
 //
 // Operator-only; do not expose externally.
 func (a *API) swapsInjectRawTxNative(c *zip.Ctx) error {
+	writeCtx, ok, err := a.requireWriterLeader(c)
+	if !ok {
+		return err
+	}
 	id := c.Param("id")
 	if id == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "missing_id"})
@@ -545,10 +595,13 @@ func (a *API) swapsInjectRawTxNative(c *zip.Ctx) error {
 	// The withdrawal gate applies to operator inject too: a disabled destination
 	// must not be force-broadcast past the kill-switch (red MEDIUM — inject
 	// jumps straight to broadcasting, otherwise bypassing the signing-driver gate).
-	cur, gerr := a.store.Get(c.Context(), id)
+	cur, gerr := a.store.Get(writeCtx, id)
 	if gerr != nil {
 		if errors.Is(gerr, ErrSwapNotFound) {
 			return c.JSON(http.StatusNotFound, map[string]string{"error": "not_found"})
+		}
+		if errors.Is(gerr, ErrNotWriterLeader) || errors.Is(gerr, ErrStaleFencingEpoch) {
+			return a.notLeaderResponse(c)
 		}
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": gerr.Error()})
 	}
@@ -558,7 +611,7 @@ func (a *API) swapsInjectRawTxNative(c *zip.Ctx) error {
 			"detail": "withdrawal_disabled: " + cur.DestinationAsset + " on " + cur.DestinationNetwork,
 		})
 	}
-	sw, err := a.store.Patch(c.Context(), id, func(s *Swap) {
+	sw, err := a.store.Patch(writeCtx, id, func(s *Swap) {
 		s.DestRawTx = req.DestRawTx
 		s.DestTxHash = ""
 		s.Status = SwapStatusBroadcasting
@@ -566,6 +619,9 @@ func (a *API) swapsInjectRawTxNative(c *zip.Ctx) error {
 	if err != nil {
 		if errors.Is(err, ErrSwapNotFound) {
 			return c.JSON(http.StatusNotFound, map[string]string{"error": "not_found"})
+		}
+		if errors.Is(err, ErrNotWriterLeader) || errors.Is(err, ErrStaleFencingEpoch) {
+			return a.notLeaderResponse(c)
 		}
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
@@ -583,11 +639,15 @@ func (a *API) swapsInjectRawTxNative(c *zip.Ctx) error {
 // This is an operator-only endpoint — it has no auth and is intended
 // for local debugging. Do not expose externally.
 func (a *API) swapsResetNative(c *zip.Ctx) error {
+	writeCtx, ok, err := a.requireWriterLeader(c)
+	if !ok {
+		return err
+	}
 	id := c.Param("id")
 	if id == "" {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "missing_id"})
 	}
-	sw, err := a.store.Patch(c.Context(), id, func(s *Swap) {
+	sw, err := a.store.Patch(writeCtx, id, func(s *Swap) {
 		s.Status = SwapStatusBridgeTransferPending
 		s.Signature = ""
 		s.MPCSessionID = ""
@@ -597,6 +657,9 @@ func (a *API) swapsResetNative(c *zip.Ctx) error {
 	if err != nil {
 		if errors.Is(err, ErrSwapNotFound) {
 			return c.JSON(http.StatusNotFound, map[string]string{"error": "not_found"})
+		}
+		if errors.Is(err, ErrNotWriterLeader) || errors.Is(err, ErrStaleFencingEpoch) {
+			return a.notLeaderResponse(c)
 		}
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
@@ -619,6 +682,9 @@ func (a *API) swapsGetNative(c *zip.Ctx) error {
 				"error":  "not_found",
 				"detail": "no swap with id " + id,
 			})
+		}
+		if errors.Is(err, ErrNotWriterLeader) || errors.Is(err, ErrStaleFencingEpoch) {
+			return a.notLeaderResponse(c)
 		}
 		return c.JSON(http.StatusInternalServerError, map[string]string{
 			"error":  "store_failed",

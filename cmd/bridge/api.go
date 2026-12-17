@@ -84,6 +84,18 @@ type API struct {
 	// /metrics — the BTC confirmation-gate series live there. nil (no
 	// driver wired) ⇒ the series are omitted, not zero-faked.
 	broadcastStats func() BroadcastDriverStats
+
+	// Quasar HA single-writer fencing (nil in standalone single-replica mode).
+	writerFence WriterFence
+	haStatus    HAStatusProvider
+}
+
+// SetQuasarHA wires the Quasar HA single-writer fence and status provider into
+// the HTTP API so mutating swap routes fail closed on warm-standby replicas
+// and /metrics exposes leadership + fencing epoch gauges.
+func (a *API) SetQuasarHA(fence WriterFence, status HAStatusProvider) {
+	a.writerFence = fence
+	a.haStatus = status
 }
 
 // SetBroadcastDriver wires the broadcast driver whose counters /metrics
@@ -593,6 +605,37 @@ func (a *API) metrics(c *zip.Ctx) error {
 		b.WriteString("# HELP bridge_broadcast_rebuilds_total Broadcast→re-sign resets (BTC fee rebuilds: submit rejects + confirmation timeouts).\n")
 		b.WriteString("# TYPE bridge_broadcast_rebuilds_total counter\n")
 		fmt.Fprintf(&b, "bridge_broadcast_rebuilds_total %d\n", bs.Rebuilds)
+	}
+
+	if a.haStatus != nil {
+		st := a.haStatus.Status()
+		enabled := 0
+		if st.Enabled {
+			enabled = 1
+		}
+		leader := 0
+		if st.Leader {
+			leader = 1
+		}
+		degraded := 0
+		if st.QuorumDegraded {
+			degraded = 1
+		}
+		b.WriteString("# HELP bridge_ha_enabled 1 iff Quasar HA single-writer fencing is enabled.\n")
+		b.WriteString("# TYPE bridge_ha_enabled gauge\n")
+		fmt.Fprintf(&b, "bridge_ha_enabled %d\n", enabled)
+		b.WriteString("# HELP bridge_ha_is_leader 1 iff this bridge replica currently holds the active Quasar single-writer lease.\n")
+		b.WriteString("# TYPE bridge_ha_is_leader gauge\n")
+		fmt.Fprintf(&b, "bridge_ha_is_leader{role=%q,lease_key=%q} %d\n", st.Role, st.LeaseKey, leader)
+		b.WriteString("# HELP bridge_ha_fencing_epoch Monotonic Quasar single-writer fencing epoch observed by this replica.\n")
+		b.WriteString("# TYPE bridge_ha_fencing_epoch gauge\n")
+		fmt.Fprintf(&b, "bridge_ha_fencing_epoch{lease_key=%q} %d\n", st.LeaseKey, st.Epoch)
+		b.WriteString("# HELP bridge_ha_quorum_degraded 1 iff the Quasar HA coordination quorum is currently unreachable or degraded.\n")
+		b.WriteString("# TYPE bridge_ha_quorum_degraded gauge\n")
+		fmt.Fprintf(&b, "bridge_ha_quorum_degraded %d\n", degraded)
+		b.WriteString("# HELP bridge_ha_transitions_total Total leader promotion and demotion transitions on this replica.\n")
+		b.WriteString("# TYPE bridge_ha_transitions_total counter\n")
+		fmt.Fprintf(&b, "bridge_ha_transitions_total %d\n", st.Transitions)
 	}
 
 	c.SetHeader("Content-Type", "text/plain; version=0.0.4")

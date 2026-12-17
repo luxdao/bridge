@@ -59,6 +59,9 @@ import (
 	"github.com/luxfi/bridge/internal/txassembler"
 	"github.com/luxfi/bridge/pkg/tenant"
 	luxlog "github.com/luxfi/log"
+	"hanzo.ai/ha"
+	"hanzo.ai/ha/kine"
+	"hanzo.ai/ha/lease"
 )
 
 // parseRPCOverrides parses --source-rpc-overrides into a map.
@@ -209,6 +212,32 @@ func main() {
 		"bridge security profile: strict-pq | classical-compat")
 	resyncSwapsOnBoot := flag.Bool("resync-swaps", envBool("BRIDGE_RESYNC_SWAPS", false),
 		"on startup, reconcile the local swap cache against authoritative B-Chain state before serving traffic. Use when the local store diverged from chain (operator restored a stale backup, switched data-dirs, or a node was offline through a chain reorg). Idempotent — runs to completion and exits the reconcile path, then continues normal startup.")
+	haEndpointsFlag := flag.String("ha-endpoints", envOr("HANZO_HA_ENDPOINTS", ""),
+		"comma-separated Quasar HA kine/etcd endpoints (e.g. https://hanzod-kine.hanzo-mainnet.svc.cluster.local:2379). Empty disables HA and runs standalone single-writer mode.")
+	haLeaseKeyFlag := flag.String("ha-lease-key", envOr("HANZO_HA_LEASE_KEY", CanonicalBridgeLeaseKey()),
+		"Quasar HA single-writer lease key on the unified plane (default /hanzo/ha/bridge/writer).")
+	haNodeIDFlag := flag.String("ha-node-id", envOr("HANZO_HA_NODE_ID", ""),
+		"unique Quasar HA member ID for this replica (defaults to POD_NAME / HOSTNAME / os.Hostname).")
+	haAdvertiseAddrFlag := flag.String("ha-advertise-addr", envOr("HANZO_HA_ADVERTISE_ADDR", ""),
+		"address advertised in the Quasar HA lease record (defaults to POD_IP:8080 or --addr).")
+	haLeaseTTLFlag := flag.Duration("ha-lease-ttl", defaultBridgeHALeaseTTL,
+		"Quasar HA writer lease TTL (env: HANZO_HA_LEASE_TTL).")
+	haRenewIntervalFlag := flag.Duration("ha-renew-interval", defaultBridgeHARenewInterval,
+		"Quasar HA writer lease renewal interval (env: HANZO_HA_RENEW_INTERVAL).")
+	haReconcileIntervalFlag := flag.Duration("ha-reconcile-interval", defaultBridgeHAReconcileInterval,
+		"Quasar HA reconciliation poll interval (env: HANZO_HA_RECONCILE_INTERVAL).")
+	haTLSCAFlag := flag.String("ha-tls-ca", envOr("HANZO_HA_TLS_CA", ""),
+		"path to PEM CA certificate for Quasar HA endpoints (Pure-PQ MLKEM1024+ML-DSA enforced when set).")
+	haTLSCertFlag := flag.String("ha-tls-cert", envOr("HANZO_HA_TLS_CERT", ""),
+		"path to PEM client certificate for Quasar HA mTLS.")
+	haTLSKeyFlag := flag.String("ha-tls-key", envOr("HANZO_HA_TLS_KEY", ""),
+		"path to PEM client private key for Quasar HA mTLS.")
+	haTLSServerNameFlag := flag.String("ha-tls-server-name", envOr("HANZO_HA_TLS_SERVER_NAME", ""),
+		"optional TLS SNI server name override for Quasar HA endpoints.")
+	haRequirePQFlag := flag.Bool("ha-require-pq", envBool("HANZO_HA_REQUIRE_PQ", false),
+		"fail closed if Quasar HA TLS is not configured with post-quantum key exchange.")
+	haPurePQFlag := flag.Bool("ha-pure-pq", envBool("HANZO_HA_PURE_PQ", false),
+		"enforce Pure-PQ TLS 1.3 (MLKEM1024 + FIPS 204 ML-DSA certificates) on Quasar HA endpoints.")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -240,6 +269,85 @@ func main() {
 	}
 
 	logger := luxlog.New("service", serviceTag)
+
+	// Load opt-in Quasar HA single-writer configuration (HANZO_HA_* + CLI flags).
+	// When HANZO_HA_ENDPOINTS / --ha-endpoints is unset, the daemon preserves
+	// standalone single-replica behavior for local dev and tests.
+	haCfg, err := LoadHAConfigFromEnv(os.Getenv, *addr)
+	if err != nil {
+		logger.Error("invalid Quasar HA config", "err", err)
+		os.Exit(1)
+	}
+	flag.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "ha-endpoints":
+			haCfg.Endpoints = splitCSV(*haEndpointsFlag)
+		case "ha-lease-key":
+			if strings.TrimSpace(*haLeaseKeyFlag) != "" {
+				haCfg.LeaseKey = strings.TrimSpace(*haLeaseKeyFlag)
+			}
+		case "ha-node-id":
+			if strings.TrimSpace(*haNodeIDFlag) != "" {
+				haCfg.NodeID = strings.TrimSpace(*haNodeIDFlag)
+			}
+		case "ha-advertise-addr":
+			if strings.TrimSpace(*haAdvertiseAddrFlag) != "" {
+				haCfg.AdvertiseAddr = strings.TrimSpace(*haAdvertiseAddrFlag)
+			}
+		case "ha-lease-ttl":
+			haCfg.LeaseTTL = *haLeaseTTLFlag
+		case "ha-renew-interval":
+			haCfg.RenewInterval = *haRenewIntervalFlag
+		case "ha-reconcile-interval":
+			haCfg.ReconcileInterval = *haReconcileIntervalFlag
+		case "ha-tls-ca":
+			haCfg.TLSCA = strings.TrimSpace(*haTLSCAFlag)
+		case "ha-tls-cert":
+			haCfg.TLSCert = strings.TrimSpace(*haTLSCertFlag)
+		case "ha-tls-key":
+			haCfg.TLSKey = strings.TrimSpace(*haTLSKeyFlag)
+		case "ha-tls-server-name":
+			haCfg.TLSServerName = strings.TrimSpace(*haTLSServerNameFlag)
+		case "ha-require-pq":
+			haCfg.RequirePQ = *haRequirePQFlag
+		case "ha-pure-pq":
+			haCfg.PurePQ = *haPurePQFlag
+			haCfg.purePQSet = true
+		}
+	})
+	if haCfg.Enabled() && haCfg.RenewInterval >= haCfg.LeaseTTL {
+		logger.Error("invalid Quasar HA config", "err", fmt.Errorf("ha-renew-interval (%s) must be < ha-lease-ttl (%s)", haCfg.RenewInterval, haCfg.LeaseTTL))
+		os.Exit(1)
+	}
+	if haCfg.ReconcileInterval > haCfg.RenewInterval {
+		haCfg.ReconcileInterval = haCfg.RenewInterval
+	}
+
+	var (
+		haLeaseStore lease.Store
+		kineStore    *kine.Store
+	)
+	if haCfg.Enabled() {
+		kineCfg, kerr := BuildKineConfig(haCfg)
+		if kerr != nil {
+			logger.Error("quasar HA kine TLS/config invalid (fail-closed)", "err", kerr)
+			os.Exit(1)
+		}
+		kineStore = kine.NewStore(kineCfg)
+		haLeaseStore = kineStore
+		defer kineStore.Close()
+		logger.Info("quasar HA single-writer fencing enabled",
+			"lease_key", haCfg.LeaseKey,
+			"node_id", haCfg.NodeID,
+			"advertise_addr", haCfg.AdvertiseAddr,
+			"endpoints", len(haCfg.Endpoints),
+			"lease_ttl", haCfg.LeaseTTL,
+			"renew_interval", haCfg.RenewInterval,
+			"pure_pq_tls", kineCfg.PurePQ,
+			"require_pq_tls", kineCfg.RequirePQ,
+		)
+	}
+
 	if tcfg != nil {
 		logger.Info("tenant config loaded",
 			"path", *tenantPath,
@@ -399,11 +507,28 @@ func main() {
 	//   --data-dir empty → InMemoryStore (lossy on restart; dev only)
 	//   --data-dir set   → ZapStore on zapdb (Lux-flavored Badger v4)
 	var (
-		swapStore  SwapStore
-		zapHandle  *ZapStore // for clean shutdown
-		storeLabel string
+		swapStore   SwapStore
+		fencedStore *FencedSwapStore
+		zapHandle   *ZapStore // for clean shutdown in standalone mode
+		storeLabel  string
 	)
-	if *dataDir == "" {
+	if haCfg.Enabled() {
+		// In Quasar HA mode, wrap storage behind FencedSwapStore. When --data-dir
+		// is set, zapdb stays CLOSED while this replica is warm-standby and is
+		// opened exclusively on leader promotion (and closed on demotion after
+		// active writer loops drain) to prevent directory-lock contention and
+		// split-brain zapdb corruption.
+		var initialBackend SwapStore
+		if *dataDir == "" {
+			initialBackend = NewInMemoryStore()
+			storeLabel = "fenced-in-memory"
+			logger.Warn("swap store is in-memory — every restart drops in-flight swap state. Set --data-dir for durability.")
+		} else {
+			storeLabel = "fenced-zapdb"
+		}
+		fencedStore = NewFencedSwapStore(initialBackend, nil, haCfg.LeaseKey, haCfg.NodeID)
+		swapStore = fencedStore
+	} else if *dataDir == "" {
 		swapStore = NewInMemoryStore()
 		storeLabel = "in-memory"
 		logger.Warn("swap store is in-memory — every restart drops in-flight swap state. Set --data-dir for durability.")
@@ -418,6 +543,11 @@ func main() {
 		storeLabel = "zapdb"
 	}
 	defer func() {
+		if fencedStore != nil {
+			if err := fencedStore.CloseZapStore(); err != nil {
+				logger.Error("fenced swap store close", "err", err)
+			}
+		}
 		if zapHandle != nil {
 			if err := zapHandle.Close(); err != nil {
 				logger.Error("swap store close", "err", err)
@@ -436,6 +566,11 @@ func main() {
 	api := NewAPI(cfg, *backend, bchainClient, mchainClient, depCheckClient, swapStore)
 	api.SetProfile(profile)
 
+	// Collect leader-only initialization hooks (executed synchronously at boot
+	// in standalone mode, or inside Quasar HA OnPromote once this replica holds
+	// the single-writer lease).
+	var leaderInitSteps []func(ctx context.Context) error
+
 	// Optional: reconcile the local swap cache against authoritative
 	// B-Chain state before serving traffic. Idempotent — operators can
 	// run this on every restart without consequence.
@@ -444,11 +579,21 @@ func main() {
 			logger.Error("--resync-swaps requires --bchain-url (B-Chain RPC is the source of truth)")
 			os.Exit(1)
 		}
-		if err := ResyncSwapsFromChain(context.Background(), swapStore, bchainClient, logger); err != nil {
-			logger.Error("swap resync failed", "err", err)
-			os.Exit(1)
+		if haCfg.Enabled() {
+			leaderInitSteps = append(leaderInitSteps, func(ctx context.Context) error {
+				if err := ResyncSwapsFromChain(ctx, swapStore, bchainClient, logger); err != nil {
+					return fmt.Errorf("swap resync: %w", err)
+				}
+				logger.Info("swap resync complete")
+				return nil
+			})
+		} else {
+			if err := ResyncSwapsFromChain(context.Background(), swapStore, bchainClient, logger); err != nil {
+				logger.Error("swap resync failed", "err", err)
+				os.Exit(1)
+			}
+			logger.Info("swap resync complete")
 		}
-		logger.Info("swap resync complete")
 	}
 
 	// Per-destination-network release wallets. One MPC wallet per
@@ -465,6 +610,7 @@ func main() {
 	//   --release-wallets-file unset AND
 	//     --data-dir set                  → <data-dir>/release-wallets.json
 	//   both unset                        → in-memory (lossy on restart)
+	var walletHealthPoller *WalletHealthPoller
 	if mchainClient != nil {
 		releasePath := *releaseFile
 		if releasePath == "" && *dataDir != "" {
@@ -491,16 +637,8 @@ func main() {
 		// a real payout. Uses the same client that signs real release
 		// txs and the FileReleaseStore to enumerate minted wallets.
 		if !*disableWalletHealthPoller {
-			walletHealthPoller := NewWalletHealthPoller(mchainClient, releaseStore, *walletHealthPollInterval, logger)
-			pollerCtx, pollerCancel := context.WithCancel(context.Background())
-			defer pollerCancel()
-			go func() {
-				_ = walletHealthPoller.Run(pollerCtx)
-			}()
+			walletHealthPoller = NewWalletHealthPoller(mchainClient, releaseStore, *walletHealthPollInterval, logger)
 			api.SetWalletHealthPoller(walletHealthPoller)
-			logger.Info("release wallet health poller started",
-				"interval", *walletHealthPollInterval,
-			)
 		}
 	} else {
 		logger.Info("release wallet store skipped — no --mpc-url configured")
@@ -511,19 +649,11 @@ func main() {
 	// when there's something to check against — disable when no
 	// depositcheck client is configured.
 	var watcher *DepositWatcher
-	watcherCtx, watcherCancel := context.WithCancel(context.Background())
 	if !*disableDepositWatcher && depCheckClient != nil {
 		watcher = NewDepositWatcher(swapStore, depCheckClient, *depositWatcherInterval, logger)
-		go func() {
-			_ = watcher.Run(watcherCtx)
-		}()
-		logger.Info("deposit watcher started",
-			"interval", *depositWatcherInterval,
-		)
 	} else if *disableDepositWatcher {
 		logger.Info("deposit watcher disabled by --disable-deposit-watcher")
 	}
-	defer watcherCancel()
 
 	// Tx assembler: produces wire-correct EVM EIP-155 sighashes for
 	// the signing driver to feed to the MPC cluster, then finalizes
@@ -679,6 +809,17 @@ func main() {
 	// is a ~10s MPC operation, so a pool of 10 takes ~100s at first
 	// boot. Subsequent restarts reuse the same wallets and Bootstrap
 	// returns immediately. Pool size 0 disables the pool entirely.
+	bootstrapOrDefer := func(name string, fn func(context.Context) error) {
+		if haCfg.Enabled() {
+			leaderInitSteps = append(leaderInitSteps, fn)
+			return
+		}
+		if err := fn(context.Background()); err != nil {
+			logger.Error(name+" failed", "err", err)
+			os.Exit(1)
+		}
+	}
+
 	var releasePool *ReleasePool
 	if poolStore, ok := swapStore.(ReleasePoolStore); ok && *releasePoolSize > 0 {
 		thresholdWei := new(big.Int)
@@ -693,18 +834,22 @@ func main() {
 			releasePool.BalanceThresholdWei = thresholdWei
 			releasePool.Probe = balanceProbe
 		}
-		bootstrapCtx, bootstrapCancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		if err := releasePool.Bootstrap(bootstrapCtx, keygener(mchainClient), *releasePoolSize); err != nil {
-			bootstrapCancel()
-			logger.Error("release pool bootstrap failed", "err", err, "desired_size", *releasePoolSize)
-			os.Exit(1)
-		}
-		bootstrapCancel()
-		logger.Info("release pool ready",
-			"size", releasePool.Size(),
-			"mint_network", *releasePoolMintNetwork,
-			"balance_threshold_wei", thresholdWei.String(),
-		)
+		desiredSize := *releasePoolSize
+		mintNet := *releasePoolMintNetwork
+		threshStr := thresholdWei.String()
+		bootstrapOrDefer("release pool bootstrap", func(parent context.Context) error {
+			bootstrapCtx, bootstrapCancel := context.WithTimeout(parent, 5*time.Minute)
+			defer bootstrapCancel()
+			if err := releasePool.Bootstrap(bootstrapCtx, keygener(mchainClient), desiredSize); err != nil {
+				return fmt.Errorf("release pool bootstrap (desired=%d): %w", desiredSize, err)
+			}
+			logger.Info("release pool ready",
+				"size", releasePool.Size(),
+				"mint_network", mintNet,
+				"balance_threshold_wei", threshStr,
+			)
+			return nil
+		})
 	} else if *releasePoolSize > 0 {
 		logger.Warn("release pool requested but swap store does not implement ReleasePoolStore",
 			"size_requested", *releasePoolSize,
@@ -735,18 +880,22 @@ func main() {
 					},
 				}
 			}
-			bootstrapCtx, bootstrapCancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			if err := btcReleasePool.Bootstrap(bootstrapCtx, keygener(mchainClient), *btcReleasePoolSize); err != nil {
-				bootstrapCancel()
-				logger.Error("BTC release pool bootstrap failed", "err", err, "desired_size", *btcReleasePoolSize)
-				os.Exit(1)
-			}
-			bootstrapCancel()
-			logger.Info("BTC release pool ready",
-				"size", btcReleasePool.Size(),
-				"mint_network", *btcReleasePoolMintNetwork,
-				"balance_threshold_sat", *btcReleaseBalanceThresholdSat,
-			)
+			desiredSize := *btcReleasePoolSize
+			mintNet := *btcReleasePoolMintNetwork
+			threshSat := *btcReleaseBalanceThresholdSat
+			bootstrapOrDefer("BTC release pool bootstrap", func(parent context.Context) error {
+				bootstrapCtx, bootstrapCancel := context.WithTimeout(parent, 5*time.Minute)
+				defer bootstrapCancel()
+				if err := btcReleasePool.Bootstrap(bootstrapCtx, keygener(mchainClient), desiredSize); err != nil {
+					return fmt.Errorf("BTC release pool bootstrap (desired=%d): %w", desiredSize, err)
+				}
+				logger.Info("BTC release pool ready",
+					"size", btcReleasePool.Size(),
+					"mint_network", mintNet,
+					"balance_threshold_sat", threshSat,
+				)
+				return nil
+			})
 		} else {
 			logger.Warn("BTC release pool requested but store/mchain unconfigured",
 				"size_requested", *btcReleasePoolSize,
@@ -786,19 +935,23 @@ func main() {
 				solPool.BalanceThresholdWei = thresholdLamports // unit is per-family (lamports for SOL)
 				solPool.Probe = balanceProbe
 			}
-			bootstrapCtx, bootstrapCancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			if err := solPool.Bootstrap(bootstrapCtx, keygener(mchainClient), *releasePoolSizeSOL); err != nil {
-				bootstrapCancel()
-				logger.Error("SOL release pool bootstrap failed", "err", err, "desired_size", *releasePoolSizeSOL)
-				os.Exit(1)
-			}
-			bootstrapCancel()
 			releasePoolSet.SOL = solPool
-			logger.Info("SOL release pool ready",
-				"size", solPool.Size(),
-				"mint_network", *releasePoolMintNetworkSOL,
-				"balance_threshold_lamports", thresholdLamports.String(),
-			)
+			desiredSize := *releasePoolSizeSOL
+			mintNet := *releasePoolMintNetworkSOL
+			threshStr := thresholdLamports.String()
+			bootstrapOrDefer("SOL release pool bootstrap", func(parent context.Context) error {
+				bootstrapCtx, bootstrapCancel := context.WithTimeout(parent, 5*time.Minute)
+				defer bootstrapCancel()
+				if err := solPool.Bootstrap(bootstrapCtx, keygener(mchainClient), desiredSize); err != nil {
+					return fmt.Errorf("SOL release pool bootstrap (desired=%d): %w", desiredSize, err)
+				}
+				logger.Info("SOL release pool ready",
+					"size", solPool.Size(),
+					"mint_network", mintNet,
+					"balance_threshold_lamports", threshStr,
+				)
+				return nil
+			})
 		}
 	}
 
@@ -833,19 +986,23 @@ func main() {
 			// The signing-driver's dotGasPrecheck handles the substrate
 			// balance check authoritatively.
 		}
-		bootstrapCtx, bootstrapCancel := context.WithTimeout(context.Background(), 5*time.Minute)
-		if err := dotReleasePool.Bootstrap(bootstrapCtx, keygener(mchainClient), *dotPoolSize); err != nil {
-			bootstrapCancel()
-			logger.Error("DOT release pool bootstrap failed", "err", err, "desired_size", *dotPoolSize)
-			os.Exit(1)
-		}
-		bootstrapCancel()
 		releasePoolSet.DOT = dotReleasePool
-		logger.Info("DOT release pool ready",
-			"size", dotReleasePool.Size(),
-			"mint_network", *dotPoolMintNetwork,
-			"balance_threshold_planck", dotThreshold.String(),
-		)
+		desiredSize := *dotPoolSize
+		mintNet := *dotPoolMintNetwork
+		threshStr := dotThreshold.String()
+		bootstrapOrDefer("DOT release pool bootstrap", func(parent context.Context) error {
+			bootstrapCtx, bootstrapCancel := context.WithTimeout(parent, 5*time.Minute)
+			defer bootstrapCancel()
+			if err := dotReleasePool.Bootstrap(bootstrapCtx, keygener(mchainClient), desiredSize); err != nil {
+				return fmt.Errorf("DOT release pool bootstrap (desired=%d): %w", desiredSize, err)
+			}
+			logger.Info("DOT release pool ready",
+				"size", dotReleasePool.Size(),
+				"mint_network", mintNet,
+				"balance_threshold_planck", threshStr,
+			)
+			return nil
+		})
 	}
 
 	// XRP-flavored release wallets. Same family-pool shape as BTC/SOL/DOT —
@@ -868,19 +1025,23 @@ func main() {
 				// dedicated rippled `account_info` lookup, not via the
 				// generic eth_getBalance shape.
 			}
-			bootstrapCtx, bootstrapCancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			if err := xrpReleasePool.Bootstrap(bootstrapCtx, keygener(mchainClient), *xrpReleasePoolSize); err != nil {
-				bootstrapCancel()
-				logger.Error("XRP release pool bootstrap failed", "err", err, "desired_size", *xrpReleasePoolSize)
-				os.Exit(1)
-			}
-			bootstrapCancel()
 			releasePoolSet.XRP = xrpReleasePool
-			logger.Info("XRP release pool ready",
-				"size", xrpReleasePool.Size(),
-				"mint_network", *xrpReleasePoolMintNetwork,
-				"balance_threshold_drops", *xrpReleaseBalanceThresholdDrops,
-			)
+			desiredSize := *xrpReleasePoolSize
+			mintNet := *xrpReleasePoolMintNetwork
+			threshDrops := *xrpReleaseBalanceThresholdDrops
+			bootstrapOrDefer("XRP release pool bootstrap", func(parent context.Context) error {
+				bootstrapCtx, bootstrapCancel := context.WithTimeout(parent, 5*time.Minute)
+				defer bootstrapCancel()
+				if err := xrpReleasePool.Bootstrap(bootstrapCtx, keygener(mchainClient), desiredSize); err != nil {
+					return fmt.Errorf("XRP release pool bootstrap (desired=%d): %w", desiredSize, err)
+				}
+				logger.Info("XRP release pool ready",
+					"size", xrpReleasePool.Size(),
+					"mint_network", mintNet,
+					"balance_threshold_drops", threshDrops,
+				)
+				return nil
+			})
 		}
 	}
 
@@ -888,7 +1049,6 @@ func main() {
 	// bridge_transfer_pending through MPC threshold signing. Requires
 	// an mchain client; without one the driver has nothing to call.
 	var signer *SigningDriver
-	signerCtx, signerCancel := context.WithCancel(context.Background())
 	if !*disableSigningDriver && mchainClient != nil {
 		signer = NewSigningDriver(swapStore, mchainClient, *signingInterval, logger)
 		signer.SetAssembler(asm)       // produces wire-correct EVM txs
@@ -897,19 +1057,19 @@ func main() {
 		signer.SetTONAssembler(tonAsm) // produces TON v4r2 BOCs
 		// PoolSet wins when present; the legacy single-pool stays as
 		// the fallback for callers that haven't migrated.
-		if releasePoolSet != nil && releasePoolSet.Size() > 0 {
+		if releasePoolSet != nil {
 			signer.SetReleasePoolSet(releasePoolSet)
 		}
-		if releasePool != nil && releasePool.Size() > 0 {
+		if releasePool != nil {
 			signer.SetReleasePool(releasePool)
 		}
-		if dotReleasePool != nil && dotReleasePool.Size() > 0 {
+		if dotReleasePool != nil {
 			signer.SetDOTReleasePool(dotReleasePool)
 		}
 		if !*disableGasPrecheck {
 			signer.SetGasProbe(balanceProbe)
 		}
-		if btcReleasePool != nil && btcReleasePool.Size() > 0 {
+		if btcReleasePool != nil {
 			signer.SetBTCReleasePool(btcReleasePool)
 		}
 		if btcAssembler != nil {
@@ -936,14 +1096,11 @@ func main() {
 		// signings even for already-created swaps (XRP/BTC/SOL/TON mainnet
 		// stay un-payable until an operator explicitly enables them).
 		signer.WithdrawalEnabled = cfg.WithdrawalEnabled
-		go func() {
-			_ = signer.Run(signerCtx)
-		}()
-		logger.Info("signing driver started",
+		logger.Info("signing driver configured",
 			"interval", *signingInterval,
 			"assembler", "evm-eip155 + sol-v0 + btc-p2wpkh + substrate-ecdsa",
-			"release_pool", releasePool != nil && releasePool.Size() > 0,
-			"btc_release_pool", btcReleasePool != nil && btcReleasePool.Size() > 0,
+			"release_pool", releasePool != nil,
+			"btc_release_pool", btcReleasePool != nil,
 			"btc_assembler", btcAssembler != nil,
 			"release_pool_set_sizes", releasePoolSet.FamilySizes(),
 			"gas_precheck", !*disableGasPrecheck,
@@ -952,7 +1109,6 @@ func main() {
 	} else if *disableSigningDriver {
 		logger.Info("signing driver disabled by --disable-signing-driver")
 	}
-	defer signerCancel()
 
 	// Broadcast driver: final stage of the swap pipeline. Pushes the
 	// fully-signed destination-chain raw transaction onto the network's
@@ -987,7 +1143,6 @@ func main() {
 		}
 	}
 	var bcastDriver *BroadcastDriver
-	bcastCtx, bcastCancel := context.WithCancel(context.Background())
 	if !*disableBroadcastDriver {
 		bcastDriver = NewBroadcastDriver(swapStore, bcastClient, *broadcastInterval, logger)
 		// In-flight half of the withdrawal kill-switch: hold (never push) an
@@ -1004,18 +1159,14 @@ func main() {
 				"timeout", *btcConfirmTimeout,
 			)
 		}
-		go func() {
-			_ = bcastDriver.Run(bcastCtx)
-		}()
 		api.SetBroadcastDriver(bcastDriver)
-		logger.Info("broadcast driver started",
+		logger.Info("broadcast driver configured",
 			"interval", *broadcastInterval,
 			"timeout", *broadcastTimeout,
 		)
 	} else {
 		logger.Info("broadcast driver disabled by --disable-broadcast-driver")
 	}
-	defer bcastCancel()
 
 	// Refund driver: sweeps a stuck deposit back to the original
 	// sender on the SOURCE chain when the destination broadcast leg
@@ -1025,7 +1176,6 @@ func main() {
 	// covers both source + destination), and the same broadcast
 	// client (rpcURLs covers both directions).
 	var refundDriver *RefundDriver
-	refundCtx, refundCancel := context.WithCancel(context.Background())
 	if !*disableRefundDriver && mchainClient != nil {
 		refundDriver = NewRefundDriver(
 			swapStore,
@@ -1037,10 +1187,7 @@ func main() {
 			overrides,
 			logger,
 		)
-		go func() {
-			_ = refundDriver.Run(refundCtx)
-		}()
-		logger.Info("refund driver started",
+		logger.Info("refund driver configured",
 			"interval", *refundInterval,
 			"refund_after", *refundAfter,
 		)
@@ -1049,7 +1196,89 @@ func main() {
 	} else {
 		logger.Info("refund driver skipped (no MPC client configured)")
 	}
-	defer refundCancel()
+
+	// Construct the Quasar HA single-writer coordinator (standalone when
+	// HANZO_HA_ENDPOINTS is empty; quorum-fenced on /hanzo/ha/bridge/writer
+	// when configured).
+	haCoord, err := NewQuasarWriterCoordinator(CoordinatorConfig{
+		Enabled:           haCfg.Enabled(),
+		Store:             haLeaseStore,
+		LeaseKey:          haCfg.LeaseKey,
+		Self:              ha.Member{ID: haCfg.NodeID, Addr: haCfg.AdvertiseAddr},
+		Peers:             haCfg.Peers,
+		LeaseTTL:          haCfg.LeaseTTL,
+		RenewInterval:     haCfg.RenewInterval,
+		ReconcileInterval: haCfg.ReconcileInterval,
+		Logger:            logger,
+		OnPromote: func(promoteCtx context.Context, epoch uint64) error {
+			if fencedStore != nil && *dataDir != "" {
+				if err := fencedStore.OpenZapStore(*dataDir); err != nil {
+					return fmt.Errorf("open zapdb on promotion (epoch=%d): %w", epoch, err)
+				}
+			}
+			for _, step := range leaderInitSteps {
+				if err := step(promoteCtx); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+		OnDemote: func(prevEpoch uint64) {
+			if fencedStore != nil && *dataDir != "" {
+				if err := fencedStore.CloseZapStore(); err != nil {
+					logger.Error("close zapdb on demotion", "prev_epoch", prevEpoch, "err", err)
+				}
+			}
+		},
+	})
+	if err != nil {
+		logger.Error("quasar HA coordinator init", "err", err)
+		os.Exit(1)
+	}
+	if fencedStore != nil {
+		fencedStore.SetFence(haCoord)
+	}
+	if haCfg.Enabled() {
+		api.SetQuasarHA(haCoord, haCoord)
+		if watcher != nil {
+			watcher.SetFence(haCoord)
+		}
+		if signer != nil {
+			signer.SetFence(haCoord)
+		}
+		if bcastDriver != nil {
+			bcastDriver.SetFence(haCoord)
+		}
+		if refundDriver != nil {
+			refundDriver.SetFence(haCoord)
+		}
+	}
+
+	// Register all active writer loops under the coordinator so they run ONLY
+	// while this replica holds the active single-writer lease (or immediately
+	// in standalone mode).
+	if walletHealthPoller != nil {
+		haCoord.RegisterWorker("wallet_health_poller", walletHealthPoller.Run)
+	}
+	if watcher != nil {
+		haCoord.RegisterWorker("deposit_watcher", watcher.Run)
+	}
+	if signer != nil {
+		haCoord.RegisterWorker("signing_driver", signer.Run)
+	}
+	if bcastDriver != nil {
+		haCoord.RegisterWorker("broadcast_driver", bcastDriver.Run)
+	}
+	if refundDriver != nil {
+		haCoord.RegisterWorker("refund_driver", refundDriver.Run)
+	}
+
+	haCtx, haCancel := context.WithCancel(context.Background())
+	haDone := make(chan struct{})
+	go func() {
+		defer close(haDone)
+		_ = haCoord.Run(haCtx)
+	}()
 
 	app := zip.New(zip.Config{
 		AppName:               appName,
@@ -1057,10 +1286,14 @@ func main() {
 	})
 	app.Use(middleware.Recover(), middleware.RequestID())
 
-	// Operational health & readiness endpoints stay at the root.
-	registerOperationalRoutes(app, func(c *zip.Ctx) error {
+	// Operational liveness (/healthz), readiness (/readyz), and health (/health)
+	// endpoints stay at the root and accurately reflect Quasar HA leader vs
+	// warm-standby vs quorum-degraded status.
+	buildHealthBody := func(statusLabel string, haSt HAStatus) map[string]any {
 		body := map[string]any{
-			"status":                  "ok",
+			"status":                  statusLabel,
+			"ready":                   haSt.Ready,
+			"role":                    haSt.Role,
 			"version":                 version,
 			"backend_proxy":           *backend != "",
 			"bchain_rpc":              *bchainURL != "",
@@ -1072,6 +1305,7 @@ func main() {
 			"refund_driver":           refundDriver != nil && refundDriver.Running(),
 			"profile":                 profile.Name,
 			"post_quantum_end_to_end": profile.IsPostQuantumEndToEnd(),
+			"ha":                      haSt,
 		}
 		if watcher != nil {
 			body["watcher_stats"] = watcher.Stats()
@@ -1111,8 +1345,16 @@ func main() {
 				"sol_balance_threshold_lamports": *releaseBalanceThresholdLamports,
 			}
 		}
-		return c.JSON(200, body)
-	})
+		return body
+	}
+	probeHandler := func(kind string) zip.Handler {
+		return func(c *zip.Ctx) error {
+			haSt := haCoord.Status()
+			code, label := probeStatusFor(kind, haSt)
+			return c.JSON(code, buildHealthBody(label, haSt))
+		}
+	}
+	registerOperationalProbeRoutes(app, probeHandler("liveness"), probeHandler("readiness"), probeHandler("health"))
 
 	// Public API routes (canonical /v1/bridge/* namespace).
 	if *adminRoutes {
@@ -1173,6 +1415,13 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// Stop active writer loops and demote/close zapdb cleanly before exit.
+	haCancel()
+	select {
+	case <-haDone:
+	case <-ctx.Done():
+		logger.Warn("timed out waiting for Quasar HA coordinator drain")
+	}
 	if err := app.ShutdownWithContext(ctx); err != nil {
 		logger.Error("shutdown", "err", err)
 	}

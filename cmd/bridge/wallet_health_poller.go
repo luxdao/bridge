@@ -52,7 +52,7 @@ type WalletHealthPoller struct {
 	snapshots map[string]WalletHealth // network -> last check result
 
 	running  atomic.Bool
-	stopOnce sync.Once
+	cancelMu sync.Mutex
 	cancel   context.CancelFunc
 }
 
@@ -139,8 +139,15 @@ func (p *WalletHealthPoller) Run(ctx context.Context) error {
 	defer p.running.Store(false)
 
 	ctx, cancel := context.WithCancel(ctx)
+	p.cancelMu.Lock()
 	p.cancel = cancel
-	defer cancel()
+	p.cancelMu.Unlock()
+	defer func() {
+		p.cancelMu.Lock()
+		p.cancel = nil
+		p.cancelMu.Unlock()
+		cancel()
+	}()
 
 	// Check once immediately so /metrics has fresh data within the
 	// first scrape interval rather than waiting a full poll cycle.
@@ -160,11 +167,12 @@ func (p *WalletHealthPoller) Run(ctx context.Context) error {
 
 // Stop cancels the loop (best-effort) and releases the run flag.
 func (p *WalletHealthPoller) Stop() {
-	p.stopOnce.Do(func() {
-		if p.cancel != nil {
-			p.cancel()
-		}
-	})
+	p.cancelMu.Lock()
+	cancel := p.cancel
+	p.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (p *WalletHealthPoller) checkAll(ctx context.Context) {

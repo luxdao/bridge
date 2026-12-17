@@ -230,6 +230,10 @@ type SigningDriver struct {
 	// perBalanceTimeout caps the gas pre-check eth_getBalance call.
 	perBalanceTimeout time.Duration
 
+	// fence optionally gates every signing tick, MPC ceremony, and store write
+	// behind a monotonic Quasar HA single-writer lease.
+	fence WriterFence
+
 	running atomic.Bool
 
 	ticks      atomic.Uint64
@@ -242,8 +246,10 @@ type SigningDriver struct {
 	// "swap failed because operator hasn't funded a pool wallet"
 	// separately from "MPC ceremony / RPC flake".
 	shortCircuited atomic.Uint64
+	fencedSkips    atomic.Uint64
+	lastEpoch      atomic.Uint64
 
-	stopOnce      sync.Once
+	cancelMu      sync.Mutex
 	cancelRunning context.CancelFunc
 }
 
@@ -353,6 +359,10 @@ func NewSigningDriver(store SwapStore, signer MPCSigner, interval time.Duration,
 	}
 }
 
+// SetFence attaches a Quasar HA WriterFence so signing ceremonies only run
+// while this replica holds an active, unexpired single-writer lease.
+func (d *SigningDriver) SetFence(f WriterFence) { d.fence = f }
+
 // Running reports whether the driver loop is active.
 func (d *SigningDriver) Running() bool { return d.running.Load() }
 
@@ -364,6 +374,8 @@ type SigningDriverStats struct {
 	Failures       uint64 `json:"failures"`
 	ListErrors     uint64 `json:"list_errors"`
 	ShortCircuited uint64 `json:"short_circuited"`
+	FencedSkips    uint64 `json:"fenced_skips,omitempty"`
+	LastEpoch      uint64 `json:"last_epoch,omitempty"`
 }
 
 // Stats snapshots the counters. Safe for concurrent reads.
@@ -375,6 +387,8 @@ func (d *SigningDriver) Stats() SigningDriverStats {
 		Failures:       d.failures.Load(),
 		ListErrors:     d.listErrors.Load(),
 		ShortCircuited: d.shortCircuited.Load(),
+		FencedSkips:    d.fencedSkips.Load(),
+		LastEpoch:      d.lastEpoch.Load(),
 	}
 }
 
@@ -386,8 +400,15 @@ func (d *SigningDriver) Run(ctx context.Context) error {
 	defer d.running.Store(false)
 
 	ctx, cancel := context.WithCancel(ctx)
+	d.cancelMu.Lock()
 	d.cancelRunning = cancel
-	defer cancel()
+	d.cancelMu.Unlock()
+	defer func() {
+		d.cancelMu.Lock()
+		d.cancelRunning = nil
+		d.cancelMu.Unlock()
+		cancel()
+	}()
 
 	if d.logger != nil {
 		d.logger.Info("signing driver started",
@@ -417,17 +438,41 @@ func (d *SigningDriver) Run(ctx context.Context) error {
 
 // Stop signals shutdown. Idempotent.
 func (d *SigningDriver) Stop() {
-	d.stopOnce.Do(func() {
-		if d.cancelRunning != nil {
-			d.cancelRunning()
+	d.cancelMu.Lock()
+	cancel := d.cancelRunning
+	d.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (d *SigningDriver) checkFence(ctx context.Context) (context.Context, bool) {
+	if d.fence == nil {
+		return ctx, true
+	}
+	epoch, ok := d.fence.FencingToken()
+	if !ok {
+		d.fencedSkips.Add(1)
+		return ctx, false
+	}
+	if ctxEpoch, has := FencingEpochFromContext(ctx); has {
+		if err := d.fence.VerifyEpoch(ctxEpoch); err != nil {
+			d.fencedSkips.Add(1)
+			return ctx, false
 		}
-	})
+	}
+	d.lastEpoch.Store(epoch)
+	return WithFencingEpoch(ctx, epoch), true
 }
 
 // Tick runs a single iteration. Exported for tests.
 func (d *SigningDriver) Tick(ctx context.Context) { d.tick(ctx) }
 
 func (d *SigningDriver) tick(ctx context.Context) {
+	ctx, ok := d.checkFence(ctx)
+	if !ok {
+		return
+	}
 	d.ticks.Add(1)
 	swaps, err := d.store.List(ctx, SwapFilter{Status: SwapStatusBridgeTransferPending})
 	if err != nil {
@@ -445,6 +490,9 @@ func (d *SigningDriver) tick(ctx context.Context) {
 	}
 	for _, sw := range swaps {
 		if ctx.Err() != nil {
+			return
+		}
+		if ctx, ok = d.checkFence(ctx); !ok {
 			return
 		}
 		d.signOne(ctx, sw)
@@ -835,6 +883,9 @@ func (d *SigningDriver) signOne(ctx context.Context, sw *Swap) {
 		msgHex = buildSigningMessage(sw)
 	}
 
+	if _, ok := d.checkFence(ctx); !ok {
+		return
+	}
 	sigCtx, cancel := context.WithTimeout(ctx, d.perSignTimeout)
 	defer cancel()
 
@@ -1220,6 +1271,9 @@ func (d *SigningDriver) signOneSOL(ctx context.Context, sw *Swap, walletID, send
 // the session to the named PQ stack (pulsar-m-65, corona, …). This is
 // the seam between the bridge profile gate and the mpcd request body.
 func (d *SigningDriver) signOnCurve(ctx context.Context, walletID, messageHex string, curve mchain.Curve) (*mchain.SignResult, error) {
+	if _, ok := d.checkFence(ctx); !ok {
+		return nil, ErrNotWriterLeader
+	}
 	if d.ProtocolFor != nil {
 		if proto := d.ProtocolFor(curve); proto != mchain.ProtocolDefault {
 			if ps, ok := d.signer.(ProtocolSigner); ok {
@@ -1537,6 +1591,9 @@ func (d *SigningDriver) signOneXRP(ctx context.Context, sw *Swap, walletID, send
 	}
 
 	// Step 5 (XRP) — MPC sign the 32-byte SHA-512Half digest.
+	if _, ok := d.checkFence(ctx); !ok {
+		return
+	}
 	msgHex := "0x" + hex.EncodeToString(unsigned.SigningPayload[:])
 	sigCtx, cancel := context.WithTimeout(ctx, d.perSignTimeout)
 	defer cancel()

@@ -99,6 +99,10 @@ type BroadcastDriver struct {
 	// the fee forever against a broken destination. Zero disables the cap.
 	maxRebuilds int
 
+	// fence optionally gates every broadcast tick, destination RPC push, and
+	// store mutation behind a monotonic Quasar HA single-writer lease.
+	fence WriterFence
+
 	running atomic.Bool
 
 	ticks           atomic.Uint64
@@ -110,8 +114,10 @@ type BroadcastDriver struct {
 	rebuilds        atomic.Uint64
 	confirmChecks   atomic.Uint64
 	confirmTimeouts atomic.Uint64
+	fencedSkips     atomic.Uint64
+	lastEpoch       atomic.Uint64
 
-	stopOnce      sync.Once
+	cancelMu      sync.Mutex
 	cancelRunning context.CancelFunc
 }
 
@@ -164,6 +170,10 @@ func (d *BroadcastDriver) SetBTCConfirmTimeout(t time.Duration) {
 	}
 }
 
+// SetFence attaches a Quasar HA WriterFence so broadcasts only execute while
+// this replica holds an active, unexpired single-writer lease.
+func (d *BroadcastDriver) SetFence(f WriterFence) { d.fence = f }
+
 // Running reports whether the driver loop is active.
 func (d *BroadcastDriver) Running() bool { return d.running.Load() }
 
@@ -182,6 +192,8 @@ type BroadcastDriverStats struct {
 	// ConfirmTimeouts counts parked BTC releases that sat unconfirmed
 	// past the timeout and were rebuilt at a bumped RBF feerate.
 	ConfirmTimeouts uint64 `json:"confirm_timeouts"`
+	FencedSkips     uint64 `json:"fenced_skips,omitempty"`
+	LastEpoch       uint64 `json:"last_epoch,omitempty"`
 }
 
 // Stats snapshots the counters. Safe for concurrent reads.
@@ -196,6 +208,8 @@ func (d *BroadcastDriver) Stats() BroadcastDriverStats {
 		Rebuilds:        d.rebuilds.Load(),
 		ConfirmChecks:   d.confirmChecks.Load(),
 		ConfirmTimeouts: d.confirmTimeouts.Load(),
+		FencedSkips:     d.fencedSkips.Load(),
+		LastEpoch:       d.lastEpoch.Load(),
 	}
 }
 
@@ -207,8 +221,15 @@ func (d *BroadcastDriver) Run(ctx context.Context) error {
 	defer d.running.Store(false)
 
 	ctx, cancel := context.WithCancel(ctx)
+	d.cancelMu.Lock()
 	d.cancelRunning = cancel
-	defer cancel()
+	d.cancelMu.Unlock()
+	defer func() {
+		d.cancelMu.Lock()
+		d.cancelRunning = nil
+		d.cancelMu.Unlock()
+		cancel()
+	}()
 
 	if d.logger != nil {
 		d.logger.Info("broadcast driver started",
@@ -238,17 +259,41 @@ func (d *BroadcastDriver) Run(ctx context.Context) error {
 
 // Stop signals shutdown. Idempotent.
 func (d *BroadcastDriver) Stop() {
-	d.stopOnce.Do(func() {
-		if d.cancelRunning != nil {
-			d.cancelRunning()
+	d.cancelMu.Lock()
+	cancel := d.cancelRunning
+	d.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (d *BroadcastDriver) checkFence(ctx context.Context) (context.Context, bool) {
+	if d.fence == nil {
+		return ctx, true
+	}
+	epoch, ok := d.fence.FencingToken()
+	if !ok {
+		d.fencedSkips.Add(1)
+		return ctx, false
+	}
+	if ctxEpoch, has := FencingEpochFromContext(ctx); has {
+		if err := d.fence.VerifyEpoch(ctxEpoch); err != nil {
+			d.fencedSkips.Add(1)
+			return ctx, false
 		}
-	})
+	}
+	d.lastEpoch.Store(epoch)
+	return WithFencingEpoch(ctx, epoch), true
 }
 
 // Tick runs a single iteration. Exported for tests.
 func (d *BroadcastDriver) Tick(ctx context.Context) { d.tick(ctx) }
 
 func (d *BroadcastDriver) tick(ctx context.Context) {
+	ctx, ok := d.checkFence(ctx)
+	if !ok {
+		return
+	}
 	d.ticks.Add(1)
 	swaps, err := d.store.List(ctx, SwapFilter{Status: SwapStatusBroadcasting})
 	if err != nil {
@@ -266,6 +311,9 @@ func (d *BroadcastDriver) tick(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
+			if ctx, ok = d.checkFence(ctx); !ok {
+				return
+			}
 			d.broadcastOne(ctx, sw)
 		}
 	}
@@ -274,6 +322,9 @@ func (d *BroadcastDriver) tick(ctx context.Context) {
 	// Only the BTC path ever produces this state, and only when a
 	// confirmer is wired — skip the list query entirely otherwise.
 	if d.confirmer == nil {
+		return
+	}
+	if ctx, ok = d.checkFence(ctx); !ok {
 		return
 	}
 	pending, err := d.store.List(ctx, SwapFilter{Status: SwapStatusAwaitingConfirmation})
@@ -286,6 +337,9 @@ func (d *BroadcastDriver) tick(ctx context.Context) {
 	}
 	for _, sw := range pending {
 		if ctx.Err() != nil {
+			return
+		}
+		if ctx, ok = d.checkFence(ctx); !ok {
 			return
 		}
 		d.confirmOne(ctx, sw)
@@ -322,6 +376,9 @@ func (d *BroadcastDriver) broadcastOne(ctx context.Context, sw *Swap) {
 		return
 	}
 
+	if _, ok := d.checkFence(ctx); !ok {
+		return
+	}
 	d.attempts.Add(1)
 	pushCtx, cancel := context.WithTimeout(ctx, d.perBroadcastTimeout)
 	defer cancel()

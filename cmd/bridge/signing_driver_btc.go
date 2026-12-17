@@ -243,6 +243,9 @@ func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 	// Step 5 — sign each input.
 	sigs := make([]txassembler.BTCECDSASig, len(sighashes))
 	for i, digest := range sighashes {
+		if _, ok := d.checkFence(ctx); !ok {
+			return
+		}
 		sigCtx, cancel := context.WithTimeout(ctx, d.perSignTimeout)
 		msgHex := "0x" + hex.EncodeToString(digest)
 		res, signErr := d.signer.SignForWallet(sigCtx, entry.WalletID, msgHex)

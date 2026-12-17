@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,6 +41,7 @@ type fakeMpcd struct {
 	signBody     []byte // override body for sign (raw)
 
 	// invariants captured by handlers
+	mu                sync.Mutex
 	lastSessionScopes []string
 	lastSignReq       mpcdSignReq
 
@@ -104,7 +106,9 @@ func (f *fakeMpcd) handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 	var req mpcdSessionReq
 	_ = json.NewDecoder(r.Body).Decode(&req)
+	f.mu.Lock()
 	f.lastSessionScopes = req.Scopes
+	f.mu.Unlock()
 	if req.ExpiresAt.IsZero() || !req.ExpiresAt.After(time.Now()) {
 		http.Error(w, `{"error":"expiresAt must be in the future"}`, http.StatusBadRequest)
 		return
@@ -131,7 +135,11 @@ func (f *fakeMpcd) handleSign(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	_ = json.NewDecoder(r.Body).Decode(&f.lastSignReq)
+	var signReq mpcdSignReq
+	_ = json.NewDecoder(r.Body).Decode(&signReq)
+	f.mu.Lock()
+	f.lastSignReq = signReq
+	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(mpcdSignResp{
 		Signature: f.fixedSig,
