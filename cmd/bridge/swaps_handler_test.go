@@ -433,7 +433,7 @@ func TestQuote_NoBChainReturns503(t *testing.T) {
 	api.Register(app)
 
 	status, body := fireRequest(t, app, http.MethodGet,
-		"/v1/bridge/quote?source_network=ETHEREUM_SEPOLIA&source_token=ETH&destination_network=LUX_TESTNET&destination_token=LUX&amount=1",
+		"/v1/bridge/quote?source_network=ETHEREUM_SEPOLIA&source_token=ETH&destination_network=LUX_TESTNET&destination_token=UNOBTAINIUM&amount=1",
 		nil)
 	// Without bchain wired, /v1/bridge/quote is unregistered and
 	// falls through to the legacy proxy path, which returns 503 with

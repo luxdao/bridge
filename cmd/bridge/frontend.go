@@ -266,6 +266,9 @@ func buildRuntimeEnv(cfg Config, tcfg *tenant.Config) map[string]string {
 			e["BRIDGE_ENV"] = "testnet"
 		}
 	}
+	if mpcPub := strings.TrimSpace(os.Getenv("BRIDGE_MPC_PUBLIC_URL")); mpcPub != "" {
+		e["BRIDGE_MPC_PUBLIC_URL"] = mpcPub
+	}
 	if tcfg == nil {
 		return e
 	}

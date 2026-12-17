@@ -39,7 +39,7 @@ import (
 // flag (main.go forwards the map to both).
 
 var defaultEndpoints = map[string]string{
-	"ETHEREUM_MAINNET": "https://eth.llamarpc.com",
+	"ETHEREUM_MAINNET": "https://ethereum-rpc.publicnode.com",
 	"ETHEREUM_SEPOLIA": "https://rpc.sepolia.org",
 	"BASE_MAINNET":     "https://mainnet.base.org",
 	"BASE_SEPOLIA":     "https://sepolia.base.org",
@@ -51,9 +51,9 @@ var defaultEndpoints = map[string]string{
 	"HANZO_TESTNET":    "https://rpc.hanzo-test.network/v1/chain/hanzo",
 	"PARS_MAINNET":     "https://api.pars.network/v1/chain/C/rpc",
 	"OSAGE_MAINNET":    "https://api.osage.network/v1/chain/C/rpc",
-	"BSC_MAINNET":      "https://bsc-dataseed.binance.org",
+	"BSC_MAINNET":      "https://bsc-rpc.publicnode.com",
 	"BSC_TESTNET":      "https://data-seed-prebsc-1-s1.binance.org:8545",
-	"POLYGON_MAINNET":  "https://polygon-rpc.com",
+	"POLYGON_MAINNET":  "https://1rpc.io/matic",
 	"POLYGON_AMOY":     "https://rpc-amoy.polygon.technology",
 	"ARBITRUM_MAINNET": "https://arb1.arbitrum.io/rpc",
 	"ARBITRUM_SEPOLIA": "https://sepolia-rollup.arbitrum.io/rpc",

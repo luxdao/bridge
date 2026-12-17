@@ -2,12 +2,16 @@ package main
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/luxfi/bridge/internal/tokens"
 	"github.com/luxfi/bridge/internal/txassembler"
@@ -17,8 +21,8 @@ import (
 // hanzoAISalePriceUSD is the reference sale price ($0.01 / AI = 100 AI per $1).
 const hanzoAISalePriceUSD = 0.01
 
-// hanzoSaleReferenceRates maps uppercase source asset tickers to reference USD rates
-// for standalone AI sale quotes when --bchain-url is not configured.
+// hanzoSaleReferenceRates maps uppercase source/destination asset tickers to
+// reference USD rates for standalone quotes when --bchain-url is not configured.
 var hanzoSaleReferenceRates = map[string]float64{
 	"BTC":   95000,
 	"WBTC":  95000,
@@ -33,10 +37,138 @@ var hanzoSaleReferenceRates = map[string]float64{
 	"USDT":  1,
 	"LUSDT": 1,
 	"DAI":   1,
+	"XDAI":  1,
 	"LUX":   0.02,
 	"WLUX":  0.02,
 	"ZOO":   0.01,
 	"WZOO":  0.01,
+	"AI":    hanzoAISalePriceUSD,
+	"PARS":  0.01,
+	"OSG":   0.01,
+	"BNB":   600,
+	"MATIC": 0.45,
+	"POL":   0.45,
+	"AVAX":  35,
+	"XRP":   2.2,
+	"DOT":   6.5,
+	"ADA":   0.85,
+	"CELO":  0.65,
+	"FTM":   0.7,
+}
+
+var coinGeckoIDs = map[string]string{
+	"BTC":   "bitcoin",
+	"ETH":   "ethereum",
+	"SOL":   "solana",
+	"TON":   "the-open-network",
+	"USDC":  "usd-coin",
+	"USDT":  "tether",
+	"DAI":   "dai",
+	"BNB":   "binancecoin",
+	"MATIC": "matic-network",
+	"POL":   "matic-network",
+	"AVAX":  "avalanche-2",
+	"XRP":   "ripple",
+	"DOT":   "polkadot",
+	"ADA":   "cardano",
+	"CELO":  "celo",
+	"FTM":   "fantom",
+}
+
+const coinGeckoCacheTTL = 2 * time.Minute
+
+var spotCache = struct {
+	mu        sync.Mutex
+	fetchedAt time.Time
+	rates     map[string]float64
+}{}
+
+var spotHTTPClient = &http.Client{Timeout: 3 * time.Second}
+
+func coinGeckoEnabled() bool {
+	v := strings.TrimSpace(os.Getenv("BRIDGE_COINGECKO"))
+	return strings.EqualFold(v, "true") || v == "1"
+}
+
+func fetchCoinGeckoSpotRates() map[string]float64 {
+	if !coinGeckoEnabled() {
+		return nil
+	}
+	spotCache.mu.Lock()
+	if time.Since(spotCache.fetchedAt) < coinGeckoCacheTTL && spotCache.rates != nil {
+		out := spotCache.rates
+		spotCache.mu.Unlock()
+		return out
+	}
+	spotCache.mu.Unlock()
+
+	seen := make(map[string]struct{}, len(coinGeckoIDs))
+	ids := make([]string, 0, len(coinGeckoIDs))
+	for _, id := range coinGeckoIDs {
+		if _, ok := seen[id]; !ok {
+			seen[id] = struct{}{}
+			ids = append(ids, id)
+		}
+	}
+	url := "https://api.coingecko.com/api/v3/simple/price?ids=" + strings.Join(ids, ",") + "&vs_currencies=usd"
+	resp, err := spotHTTPClient.Get(url)
+	if err != nil {
+		spotCache.mu.Lock()
+		spotCache.fetchedAt = time.Now().Add(-coinGeckoCacheTTL + 30*time.Second)
+		out := spotCache.rates
+		spotCache.mu.Unlock()
+		return out
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		spotCache.mu.Lock()
+		spotCache.fetchedAt = time.Now().Add(-coinGeckoCacheTTL + 30*time.Second)
+		out := spotCache.rates
+		spotCache.mu.Unlock()
+		return out
+	}
+	var payload map[string]struct {
+		USD float64 `json:"usd"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil
+	}
+	next := make(map[string]float64, len(coinGeckoIDs))
+	for sym, id := range coinGeckoIDs {
+		if entry, ok := payload[id]; ok && entry.USD > 0 {
+			next[sym] = entry.USD
+		}
+	}
+	spotCache.mu.Lock()
+	spotCache.rates = next
+	spotCache.fetchedAt = time.Now()
+	spotCache.mu.Unlock()
+	return next
+}
+
+func resolveStandaloneRateUSD(symbol string, saleAssets map[string]txassembler.SaleAsset) float64 {
+	up := strings.ToUpper(strings.TrimSpace(symbol))
+	canon := normalizeUnderlyingTicker(up)
+	if saleAssets != nil {
+		if sa, ok := saleAssets[up]; ok && sa.UsdRate > 0 {
+			return sa.UsdRate
+		}
+		if sa, ok := saleAssets[canon]; ok && sa.UsdRate > 0 {
+			return sa.UsdRate
+		}
+	}
+	if live := fetchCoinGeckoSpotRates(); live != nil {
+		if r, ok := live[up]; ok && r > 0 {
+			return r
+		}
+		if r, ok := live[canon]; ok && r > 0 {
+			return r
+		}
+	}
+	if r, ok := hanzoSaleReferenceRates[up]; ok && r > 0 {
+		return r
+	}
+	return hanzoSaleReferenceRates[canon]
 }
 
 var canonicalBridgeTicker = map[string]string{
@@ -65,6 +197,7 @@ func roundQuoteFloat(v float64) float64 {
 // standaloneQuote computes a quote without B-Chain for:
 //  1. Same-ticker bridges (e.g. LUX->LUX, USDC->USDC, LUX->wLUX): receive = amount*0.999, fee = amount*0.001.
 //  2. Cross-ticker into AI (destination_asset == "AI"): USD value / $0.01 per AI (100 AI per $1).
+//  3. Cross-ticker between priced assets (e.g. LUX->ETH, ETH->LUX, LUX->ZOO): 0.1% bridge fee via USD spot/reference rates.
 func standaloneQuote(srcAsset, dstAsset string, amount float64, saleAssets map[string]txassembler.SaleAsset) (serverQuote, bool) {
 	if amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
 		return serverQuote{}, false
@@ -75,27 +208,23 @@ func standaloneQuote(srcAsset, dstAsset string, amount float64, saleAssets map[s
 		fee := roundQuoteFloat(amount * 0.001)
 		net := roundQuoteFloat(amount * 0.999)
 		min := roundQuoteFloat(net * (1 - DefaultSlippage))
+		feeUSD := 0.0
+		if rate := resolveStandaloneRateUSD(srcAsset, saleAssets); rate > 0 {
+			feeUSD = roundQuoteFloat(fee * rate)
+		}
 		return serverQuote{
 			ReceiveAmount:    net,
 			MinReceiveAmount: min,
 			ServiceFee:       fee,
 			TotalFee:         fee,
+			TotalFeeInUsd:    feeUSD,
 			Slippage:         DefaultSlippage,
 			AvgCompletion:    DefaultAvgCompletion,
 		}, true
 	}
 
 	if strings.EqualFold(strings.TrimSpace(dstAsset), "AI") {
-		srcUp := strings.ToUpper(strings.TrimSpace(srcAsset))
-		var usdRate float64
-		if saleAssets != nil {
-			if sa, ok := saleAssets[srcUp]; ok && sa.UsdRate > 0 {
-				usdRate = sa.UsdRate
-			}
-		}
-		if usdRate <= 0 {
-			usdRate = hanzoSaleReferenceRates[srcUp]
-		}
+		usdRate := resolveStandaloneRateUSD(srcAsset, saleAssets)
 		if usdRate <= 0 {
 			return serverQuote{}, false
 		}
@@ -109,6 +238,26 @@ func standaloneQuote(srcAsset, dstAsset string, amount float64, saleAssets map[s
 			TotalFee:         0,
 			Slippage:         DefaultSlippage,
 			AvgCompletion:    "00:00:30",
+		}, true
+	}
+
+	srcRate := resolveStandaloneRateUSD(srcAsset, saleAssets)
+	dstRate := resolveStandaloneRateUSD(dstAsset, saleAssets)
+	if srcRate > 0 && dstRate > 0 {
+		grossUSD := amount * srcRate
+		feeUSD := grossUSD * 0.001
+		netUSD := grossUSD - feeUSD
+		net := roundQuoteFloat(netUSD / dstRate)
+		fee := roundQuoteFloat(feeUSD / dstRate)
+		min := roundQuoteFloat(net * (1 - DefaultSlippage))
+		return serverQuote{
+			ReceiveAmount:    net,
+			MinReceiveAmount: min,
+			ServiceFee:       fee,
+			TotalFee:         fee,
+			TotalFeeInUsd:    roundQuoteFloat(feeUSD),
+			Slippage:         DefaultSlippage,
+			AvgCompletion:    DefaultAvgCompletion,
 		}, true
 	}
 

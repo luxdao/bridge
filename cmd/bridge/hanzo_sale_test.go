@@ -230,3 +230,29 @@ func TestRegisterConfigTokens_PopulatesCustomERC20s(t *testing.T) {
 		t.Fatalf("unexpected LUSDC info: %+v (ok=%v)", info, ok)
 	}
 }
+
+func TestStandaloneQuote_CrossAssetPairs(t *testing.T) {
+	t.Setenv("BRIDGE_COINGECKO", "false")
+	// 160000 LUX @ $0.02 = $3200 gross, 0.1% fee ($3.20), net $3196.80 / $3200 = 0.999 ETH
+	q, ok := standaloneQuote("LUX", "ETH", 160000, nil)
+	if !ok {
+		t.Fatal("expected standaloneQuote(LUX->ETH) to succeed")
+	}
+	if q.ReceiveAmount != 0.999 || q.ServiceFee != 0.001 || q.TotalFeeInUsd != 3.2 {
+		t.Errorf("LUX->ETH quote = %+v, want receive=0.999 fee=0.001 feeUsd=3.2", q)
+	}
+
+	// 100 LUX @ $0.02 = $2 gross -> ZOO @ $0.01 = 199.8 ZOO net, 0.2 ZOO fee ($0.002)
+	q2, ok := standaloneQuote("LUX", "ZOO", 100, nil)
+	if !ok {
+		t.Fatal("expected standaloneQuote(LUX->ZOO) to succeed")
+	}
+	if q2.ReceiveAmount != 199.8 || q2.ServiceFee != 0.2 {
+		t.Errorf("LUX->ZOO quote = %+v, want receive=199.8 fee=0.2", q2)
+	}
+
+	// Unpriced asset still fails closed.
+	if _, ok := standaloneQuote("LUX", "UNOBTAINIUM", 10, nil); ok {
+		t.Error("expected standaloneQuote(LUX->UNOBTAINIUM) to return false")
+	}
+}

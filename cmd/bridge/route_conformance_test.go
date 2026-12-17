@@ -220,9 +220,9 @@ func TestV1BridgeQuote_ValidationAndSecurity(t *testing.T) {
 		}
 	}
 
-	// 3. Degraded backend (no bchain, non-sale cross-asset pair) → HTTP 503 with clean JSON error (triggers #411 degraded banner).
+	// 3. Degraded backend (no bchain, unpriced cross-asset pair) → HTTP 503 with clean JSON error (triggers #411 degraded banner).
 	st503, body503 := fireRequest(t, public, http.MethodGet,
-		"/v1/bridge/quote?source_network=LUX_MAINNET&source_token=LUX&destination_network=ETHEREUM_MAINNET&destination_token=ETH&amount=10",
+		"/v1/bridge/quote?source_network=LUX_MAINNET&source_token=LUX&destination_network=ETHEREUM_MAINNET&destination_token=UNOBTAINIUM&amount=10",
 		nil)
 	if st503 != http.StatusServiceUnavailable {
 		t.Fatalf("degraded /v1/bridge/quote status=%d, want 503 (body=%s)", st503, body503)
