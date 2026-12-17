@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luxfi/bridge/internal/substrate"
+	"lux.network/bridge/internal/substrate"
 )
 
 // =============================================================================

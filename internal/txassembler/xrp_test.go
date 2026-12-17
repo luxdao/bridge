@@ -10,7 +10,7 @@ import (
 
 	rippledata "github.com/rubblelabs/ripple/data"
 
-	"github.com/luxfi/bridge/internal/xrpl"
+	"lux.network/bridge/internal/xrpl"
 )
 
 // =============================================================================

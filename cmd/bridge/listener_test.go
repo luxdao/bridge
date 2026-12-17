@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/depositcheck"
 )
 
 // The public listener is the one the edge routes: k8s/bridge-deployment.yaml

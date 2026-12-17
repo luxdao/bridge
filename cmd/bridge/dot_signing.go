@@ -29,9 +29,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/luxfi/bridge/internal/broadcast"
-	"github.com/luxfi/bridge/internal/substrate"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/broadcast"
+	"lux.network/bridge/internal/substrate"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // =============================================================================

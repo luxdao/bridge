@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/depositcheck"
 )
 
 // =============================================================================

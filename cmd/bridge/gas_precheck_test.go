@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // gas_precheck_test.go: exercises the signing driver's gas pre-check

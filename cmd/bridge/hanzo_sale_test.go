@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/tokens"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/tokens"
+	"lux.network/bridge/internal/txassembler"
 	"zap-proto.io/zip"
 	"zap-proto.io/zip/middleware"
 )

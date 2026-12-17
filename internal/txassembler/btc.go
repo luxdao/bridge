@@ -67,7 +67,7 @@ import (
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 
-	"github.com/luxfi/bridge/internal/tokens"
+	"lux.network/bridge/internal/tokens"
 )
 
 // =============================================================================

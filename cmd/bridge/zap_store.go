@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	zapdb "github.com/luxfi/zapdb"
+	zapdb "lux.network/zapdb"
 )
 
 // zap_store.go: durable SwapStore implementation backed by luxfi/zapdb

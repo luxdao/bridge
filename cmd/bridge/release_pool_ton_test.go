@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // fakeTONKeygener simulates an mpcd that emits Ed25519 pubkeys + the

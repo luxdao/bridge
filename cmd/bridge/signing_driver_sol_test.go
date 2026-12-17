@@ -19,8 +19,8 @@ import (
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
 
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // =============================================================================

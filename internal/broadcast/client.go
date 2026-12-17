@@ -49,7 +49,7 @@ import (
 
 	"golang.org/x/crypto/sha3"
 
-	"github.com/luxfi/bridge/internal/mchain"
+	"lux.network/bridge/internal/mchain"
 )
 
 // =============================================================================

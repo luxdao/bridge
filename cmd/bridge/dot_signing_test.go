@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/substrate"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/substrate"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // =============================================================================

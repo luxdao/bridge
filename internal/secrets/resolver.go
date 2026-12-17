@@ -84,7 +84,7 @@ var kmsRegistry = map[string]KMSProvider{}
 //
 //	package main
 //
-//	import _ "github.com/luxfi/bridge/internal/secrets/awskms"
+//	import _ "lux.network/bridge/internal/secrets/awskms"
 //	// awskms.init() calls secrets.RegisterKMS("aws", &awskms.Provider{})
 func RegisterKMS(family string, p KMSProvider) {
 	if family == "" || p == nil {

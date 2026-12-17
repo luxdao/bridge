@@ -35,7 +35,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/luxfi/bridge/internal/xrpl"
+	"lux.network/bridge/internal/xrpl"
 )
 
 // =============================================================================

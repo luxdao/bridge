@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/txassembler"
-	"github.com/luxfi/bridge/internal/xrpl"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/txassembler"
+	"lux.network/bridge/internal/xrpl"
 )
 
 // =============================================================================

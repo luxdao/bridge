@@ -11,9 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/bridge/internal/mchain"
+	"lux.network/bridge/internal/mchain"
 )
 
 // release_pool.go: static pool of MPC release wallets used by the

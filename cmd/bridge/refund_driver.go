@@ -14,12 +14,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/bridge/internal/broadcast"
-	"github.com/luxfi/bridge/internal/depositcheck"
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/broadcast"
+	"lux.network/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // refund_driver.go: background goroutine that sweeps a swap's

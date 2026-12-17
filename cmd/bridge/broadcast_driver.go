@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/bridge/internal/broadcast"
+	"lux.network/bridge/internal/broadcast"
 )
 
 // broadcast_driver.go: background goroutine that pushes signed swaps

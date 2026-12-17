@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/luxfi/bridge/pkg/tenant"
+	"lux.network/bridge/pkg/tenant"
 )
 
 func parseEnvJS(t *testing.T, body string) map[string]string {

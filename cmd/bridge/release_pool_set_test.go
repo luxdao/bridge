@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/luxfi/bridge/internal/mchain"
+	"lux.network/bridge/internal/mchain"
 )
 
 // =============================================================================

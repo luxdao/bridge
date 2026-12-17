@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/luxfi/bridge/internal/bchain"
-	"github.com/luxfi/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/bchain"
+	"lux.network/bridge/internal/depositcheck"
 	"zap-proto.io/zip"
 	"zap-proto.io/zip/middleware"
 )

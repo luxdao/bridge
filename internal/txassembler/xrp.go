@@ -9,7 +9,7 @@ import (
 	"math/big"
 	"strconv"
 
-	"github.com/luxfi/bridge/internal/xrpl"
+	"lux.network/bridge/internal/xrpl"
 )
 
 // xrp.go: XRP Ledger tx assembly + finalization, parallel to the EVM

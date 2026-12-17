@@ -49,8 +49,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/tokens"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/tokens"
 )
 
 // =============================================================================

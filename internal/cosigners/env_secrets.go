@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/luxfi/bridge/internal/secrets"
+	"lux.network/bridge/internal/secrets"
 )
 
 // EnvSecretStore reads cosigner secrets from environment variables.

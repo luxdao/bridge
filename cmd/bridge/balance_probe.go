@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/luxfi/bridge/internal/broadcast"
-	"github.com/luxfi/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/broadcast"
+	"lux.network/bridge/internal/depositcheck"
 )
 
 // balance_probe.go: small wrapper around eth_getBalance used by the

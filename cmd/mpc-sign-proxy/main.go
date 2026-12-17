@@ -40,7 +40,7 @@ import (
 	"syscall"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 var version = "dev"

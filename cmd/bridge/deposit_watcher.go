@@ -8,9 +8,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/depositcheck"
 )
 
 // deposit_watcher.go: background goroutine that advances swap state

@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/luxfi/bridge/internal/substrate"
+	"lux.network/bridge/internal/substrate"
 )
 
 // substrateNetworkPrefix maps a bridge internal_name → SS58 prefix.

@@ -15,11 +15,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/txassembler"
-	"github.com/luxfi/bridge/internal/xrpl"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/txassembler"
+	"lux.network/bridge/internal/xrpl"
 )
 
 // signing_driver.go: OBSERVE + BROADCAST shim for the cmd/bridge daemon.

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // =============================================================================

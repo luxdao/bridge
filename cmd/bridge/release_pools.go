@@ -7,7 +7,7 @@ import (
 	"math/big"
 	"sync"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 )
 
 // release_pools.go: multi-family wrapper around ReleasePool.

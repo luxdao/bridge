@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // signing_driver_btc.go: BTC-specific signOne path.

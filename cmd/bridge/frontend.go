@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/luxfi/bridge/pkg/tenant"
+	"lux.network/bridge/pkg/tenant"
 )
 
 // titleRe / descRe locate the SPA's build-time (Lux) <title> and meta

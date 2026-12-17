@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/luxfi/bridge/internal/mchain"
-	luxlog "github.com/luxfi/log"
+	"lux.network/bridge/internal/mchain"
+	luxlog "lux.network/log"
 )
 
 // wallet_health_poller.go: proactive signability check for every

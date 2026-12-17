@@ -19,11 +19,11 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/luxfi/bridge/internal/broadcast"
-	"github.com/luxfi/bridge/internal/depositcheck"
-	"github.com/luxfi/bridge/internal/mchain"
-	"github.com/luxfi/bridge/internal/tokens"
-	"github.com/luxfi/bridge/internal/txassembler"
+	"lux.network/bridge/internal/broadcast"
+	"lux.network/bridge/internal/depositcheck"
+	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/tokens"
+	"lux.network/bridge/internal/txassembler"
 )
 
 // The EVM L1s Lux runs. Chain ids and native symbols are the ones the estate

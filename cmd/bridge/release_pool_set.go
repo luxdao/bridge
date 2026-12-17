@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	luxlog "github.com/luxfi/log"
+	luxlog "lux.network/log"
 
-	"github.com/luxfi/bridge/internal/mchain"
+	"lux.network/bridge/internal/mchain"
 )
 
 // release_pool_set.go: per-family routing wrapper around *ReleasePool.
