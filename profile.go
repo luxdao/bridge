@@ -37,6 +37,7 @@ package bridge
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 )
 
@@ -48,6 +49,8 @@ type BridgeProfileID uint32
 const (
 	BridgeProfileIDNone            BridgeProfileID = 0x00
 	BridgeProfileIDLuxStrictPQ     BridgeProfileID = 0x01
+	BridgeProfileIDPQOnly          BridgeProfileID = 0x02
+	BridgeProfileIDPQHybrid        BridgeProfileID = 0x03
 	BridgeProfileIDClassicalCompat BridgeProfileID = 0x90
 )
 
@@ -58,6 +61,10 @@ func (p BridgeProfileID) String() string {
 		return "none"
 	case BridgeProfileIDLuxStrictPQ:
 		return "lux-strict-pq-bridge"
+	case BridgeProfileIDPQOnly:
+		return "pq-only"
+	case BridgeProfileIDPQHybrid:
+		return "pq-hybrid"
 	case BridgeProfileIDClassicalCompat:
 		return "bridge-classical-compat-unsafe"
 	default:
@@ -74,6 +81,8 @@ func (p BridgeProfileID) String() string {
 const (
 	SchemePulsarM65 = "pulsar-m-65"
 	SchemePulsarM87 = "pulsar-m-87"
+	SchemeCorona    = "corona"
+	SchemeMagnetar  = "magnetar"
 	SchemeMLDSA65   = "ml-dsa-65"
 	SchemeMLDSA87   = "ml-dsa-87"
 	SchemeBLS12381  = "bls12-381"
@@ -139,6 +148,52 @@ var LuxStrictPQBridgeProfile = BridgeProfile{
 	PostQuantumEndToEnd:     true,
 }
 
+// BridgePQOnlyProfile is the HIP-0103 / LP-4015 PQ-only bridge posture
+// (BRIDGE_PROFILE=pq-only): 100% post-quantum end-to-end across Lux, Hanzo,
+// and Zoo native crossings using Pulsar-65 (threshold FIPS 204 ML-DSA-65),
+// Corona (Module-LWE threshold), and Magnetar (FIPS 205 SLH-DSA). Classical
+// elliptic-curve operations (ECDSA/secp256k1, Ed25519, BLS12-381, X-Wing) are
+// strictly forbidden and fail closed.
+var BridgePQOnlyProfile = BridgeProfile{
+	ProfileID:               uint32(BridgeProfileIDPQOnly),
+	Name:                    "BRIDGE_PQ_ONLY",
+	SourceFinalityScheme:    SchemePulsarM65,
+	DestFinalityScheme:      SchemePulsarM65,
+	ProofPolicyID:           PolicySTARKFRISHA3PQ,
+	BridgeAdminScheme:       AuthMLDSA65,
+	BridgePauseScheme:       AuthMultisigMLDSA,
+	HashSuiteID:             HashSuiteSHA3NIST,
+	AllowsClassicalAdmin:    false,
+	AllowsBLSAggregate:      false,
+	AllowsKZGCommitment:     false,
+	AllowsGroth16Wrap:       false,
+	AllowsPairingPrecompile: false,
+	PostQuantumEndToEnd:     true,
+}
+
+// BridgePQHybridProfile is the explicit edge-gated posture
+// (BRIDGE_PROFILE=pq-hybrid): Lux <-> Hanzo <-> Zoo native crossings run 100%
+// PQ (Pulsar-65 / Corona / Magnetar + ML-DSA-65 approvals), while external
+// classical L1/L2 edges (Ethereum, Base, BSC, Polygon, Bitcoin, Solana) are
+// isolated behind explicit edge classical signing. Because external classical
+// edges are not post-quantum, PostQuantumEndToEnd is false.
+var BridgePQHybridProfile = BridgeProfile{
+	ProfileID:               uint32(BridgeProfileIDPQHybrid),
+	Name:                    "BRIDGE_PQ_HYBRID",
+	SourceFinalityScheme:    SchemePulsarM65,
+	DestFinalityScheme:      SchemePulsarM65,
+	ProofPolicyID:           PolicySTARKFRISHA3PQ,
+	BridgeAdminScheme:       AuthMLDSA65,
+	BridgePauseScheme:       AuthMultisigMLDSA,
+	HashSuiteID:             HashSuiteSHA3NIST,
+	AllowsClassicalAdmin:    true,
+	AllowsBLSAggregate:      false,
+	AllowsKZGCommitment:     false,
+	AllowsGroth16Wrap:       false,
+	AllowsPairingPrecompile: false,
+	PostQuantumEndToEnd:     false,
+}
+
 // BridgeClassicalCompat is the explicit classical-compat profile. See
 // consensus/config.BridgeClassicalCompat.
 var BridgeClassicalCompat = BridgeProfile{
@@ -160,7 +215,62 @@ var BridgeClassicalCompat = BridgeProfile{
 
 // IsPostQuantumEndToEnd is the audit-visible label.
 func (p *BridgeProfile) IsPostQuantumEndToEnd() bool {
+	if p == nil {
+		return false
+	}
 	return p.PostQuantumEndToEnd
+}
+
+// ClassicalECAllowed reports whether classical elliptic-curve signing
+// (ECDSA/secp256k1 or Ed25519) is permitted under this profile. Always false
+// under pq-only and lux-strict-pq.
+func (p *BridgeProfile) ClassicalECAllowed() bool {
+	if p == nil {
+		return false
+	}
+	return p.AllowsClassicalAdmin
+}
+
+// IsNativePQNetwork reports whether a network identifier belongs to the native
+// Lux / Hanzo / Zoo post-quantum ecosystem (or names a native PQ scheme
+// directly: pulsar, corona, magnetar). External classical chains such as
+// Ethereum, Base, BSC, Polygon, Bitcoin, and Solana return false.
+func IsNativePQNetwork(network string) bool {
+	upper := strings.ToUpper(strings.TrimSpace(network))
+	if upper == "" {
+		return false
+	}
+	switch upper {
+	case "LUX", "HANZO", "ZOO", "CORONA", "PULSAR", "MAGNETAR", "LUX-PQ", "HANZO-PQ", "ZOO-PQ":
+		return true
+	}
+	for _, prefix := range []string{"LUX_", "HANZO_", "ZOO_"} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidateRoute enforces the active bridge profile against a (source, dest)
+// crossing. Under pq-only (ClassicalECAllowed == false), any route touching an
+// external classical chain (Ethereum, Base, BSC, Polygon, BTC, SOL, etc.) is
+// refused fail-closed.
+func (p *BridgeProfile) ValidateRoute(srcNetwork, dstNetwork string) error {
+	if p == nil {
+		return ErrBridgeProfileNil
+	}
+	if !p.AllowsClassicalAdmin {
+		if srcNetwork != "" && !IsNativePQNetwork(srcNetwork) {
+			return fmt.Errorf("%w: profile %s forbids classical source chain %q (use BRIDGE_PROFILE=pq-hybrid for external classical edges)",
+				ErrBridgeProfileForbidden, p.Name, srcNetwork)
+		}
+		if dstNetwork != "" && !IsNativePQNetwork(dstNetwork) {
+			return fmt.Errorf("%w: profile %s forbids classical destination chain %q (use BRIDGE_PROFILE=pq-hybrid for external classical edges)",
+				ErrBridgeProfileForbidden, p.Name, dstNetwork)
+		}
+	}
+	return nil
 }
 
 // RefuseClassicalAdmin is the gate every ecrecover / ECDSA-verify call
@@ -284,6 +394,7 @@ type ProfileMetadata struct {
 	ProfileID            string `json:"profile_id"`
 	Name                 string `json:"name"`
 	PostQuantumEndToEnd  bool   `json:"post_quantum_end_to_end"`
+	ClassicalECAllowed   bool   `json:"classical_ec_allowed"`
 	SourceFinalityScheme string `json:"source_finality_scheme"`
 	DestFinalityScheme   string `json:"dest_finality_scheme"`
 	ProofPolicyID        string `json:"proof_policy_id"`
@@ -303,6 +414,7 @@ func (p *BridgeProfile) Metadata() ProfileMetadata {
 		ProfileID:            fmt.Sprintf("0x%02x", p.ProfileID),
 		Name:                 p.Name,
 		PostQuantumEndToEnd:  p.PostQuantumEndToEnd,
+		ClassicalECAllowed:   p.AllowsClassicalAdmin,
 		SourceFinalityScheme: schemeWireName(p.SourceFinalityScheme),
 		DestFinalityScheme:   schemeWireName(p.DestFinalityScheme),
 		ProofPolicyID:        p.ProofPolicyID,
@@ -321,6 +433,10 @@ func schemeWireName(s string) string {
 		return "PULSAR_M_65"
 	case SchemePulsarM87:
 		return "PULSAR_M_87"
+	case SchemeCorona:
+		return "CORONA"
+	case SchemeMagnetar:
+		return "MAGNETAR"
 	case SchemeMLDSA65:
 		return "ML_DSA_65"
 	case SchemeMLDSA87:

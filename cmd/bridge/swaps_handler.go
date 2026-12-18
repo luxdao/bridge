@@ -303,6 +303,18 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 		quoteSnap = est
 	}
 
+	// Step 0 — enforce active bridge security profile (HIP-0103 / LP-4015).
+	// Under BRIDGE_PROFILE=pq-only, routes touching external classical chains
+	// (Ethereum, Base, BSC, Polygon, Bitcoin, Solana) fail closed with 403.
+	if a.profile != nil {
+		if err := a.profile.ValidateRoute(req.SourceNetwork, req.DestinationNetwork); err != nil {
+			return c.JSON(http.StatusForbidden, map[string]string{
+				"error":  "profile_forbidden",
+				"detail": err.Error(),
+			})
+		}
+	}
+
 	// Step 1 — optional MPC keygen for the deposit address.
 	var depositWallet *mchain.Wallet
 	if req.UseDepositAddress {

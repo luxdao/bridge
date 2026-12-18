@@ -208,8 +208,12 @@ func main() {
 		"persistent data directory for the swap store (zapdb). When empty, swaps are stored in-process and lost on restart — only use the in-memory mode for tests + first deploys. In prod, mount a PersistentVolume and point this at it (e.g. /var/lib/lux-bridge).")
 	releaseFile := flag.String("release-wallets-file", envOr("BRIDGE_RELEASE_WALLETS_FILE", ""),
 		"path to a JSON file that persists per-destination-network release wallets (the long-lived MPC addresses that pay out settlements). When set, the bridge mints a release wallet on first need and reuses it across restarts. When empty AND --data-dir is set, defaults to <data-dir>/release-wallets.json. When empty AND --data-dir is empty, runs in-memory — every restart re-mints and any liquidity at the old address is stranded. Required for prod.")
-	profileFlag := flag.String("profile", envOr("BRIDGE_PROFILE", "classical-compat"),
-		"bridge security profile: strict-pq | classical-compat")
+	profileFlag := flag.String("profile", envOr("BRIDGE_PROFILE", "pq-edge"),
+		"bridge security posture (default pq-edge: strict PQ unconditional on Lux/Hanzo/Zoo, explicit legacy adapters on external chains; set pq-only to refuse external classical chains)")
+	allowExternalClassical := flag.Bool("allow-external-classical-edges", envBool("BRIDGE_ALLOW_EXTERNAL_CLASSICAL_EDGES", true),
+		"permit classical CGGMP21/FROST adapters strictly on external legacy chains (Ethereum/Base/BSC/Polygon/Arbitrum/Solana/Bitcoin); Lux/Hanzo/Zoo always stay 100% PQ. Set false for pq-only.")
+	pqProtocolFlag := flag.String("pq-protocol", envOr("BRIDGE_PQ_PROTOCOL", ""),
+		"native PQ threshold protocol for Lux/Hanzo/Zoo: pulsar-m-65 | pulsar | corona | magnetar (default: pulsar-m-65)")
 	resyncSwapsOnBoot := flag.Bool("resync-swaps", envBool("BRIDGE_RESYNC_SWAPS", false),
 		"on startup, reconcile the local swap cache against authoritative B-Chain state before serving traffic. Use when the local store diverged from chain (operator restored a stale backup, switched data-dirs, or a node was offline through a chain reorg). Idempotent — runs to completion and exits the reconcile path, then continues normal startup.")
 	haEndpointsFlag := flag.String("ha-endpoints", envOr("HANZO_HA_ENDPOINTS", ""),
@@ -362,17 +366,30 @@ func main() {
 		)
 	}
 
-	// Resolve the bridge profile. Default is classical-compat (the
-	// user-facing UI talks to external L1s); operators pin
-	// strict-pq for an internal Lux↔Lux bridge.
+	// Strict PQ is the unconditional default for Lux, Hanzo, and Zoo
+	// (devnet, testnet, mainnet). Classical CGGMP21/FROST adapters exist
+	// strictly as opt-in edge adapters for external legacy chains (Ethereum,
+	// Base, BSC, Polygon, Arbitrum, Solana, legacy Bitcoin L1).
 	profile, err := selectProfile(*profileFlag)
 	if err != nil {
 		logger.Error("bridge profile invalid", "err", err)
 		os.Exit(1)
 	}
-	logger.Info("bridge profile",
+	if !*allowExternalClassical {
+		p := bridge.BridgePQOnlyProfile
+		profile = &p
+	}
+	if err := applyPQProtocolOverride(profile, *pqProtocolFlag); err != nil {
+		logger.Error("bridge pq-protocol invalid", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("bridge security posture",
 		"name", profile.Name,
+		"strict_pq_native", true,
 		"post_quantum_end_to_end", profile.IsPostQuantumEndToEnd(),
+		"classical_ec_allowed", profile.ClassicalECAllowed(),
+		"external_classical_edges", profile.ClassicalECAllowed(),
+		"pq_protocol", protocolForLabel(profile),
 	)
 
 	cfg, err := LoadConfig(*cfgPath)
@@ -428,6 +445,25 @@ func main() {
 			)
 		}
 		mchainClient = mchain.NewAuthed(*mpcURL, token, *mpcOrgID, *mpcTimeout)
+		// Wire active bridge PQ posture into mchainClient so keygen and sign
+		// requests honor pq-only (fail closed) and pq-hybrid (PQ for native
+		// Lux/Hanzo/Zoo, classical strictly on external edges).
+		mchainClient.RequirePQ = !profile.ClassicalECAllowed() && profile.IsPostQuantumEndToEnd()
+		mchainClient.PQHybrid = profile.ProfileID == uint32(bridge.BridgeProfileIDPQHybrid)
+		mchainClient.PQProtocol = protocolForScheme(profile.SourceFinalityScheme)
+		if mchainClient.RequirePQ {
+			capCtx, capCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			capErr := mchainClient.CheckPQCapability(capCtx, mchainClient.PQProtocol)
+			capCancel()
+			if capErr != nil {
+				logger.Error("mpcd cluster lacks required post-quantum capability under pq-only profile (failing closed)",
+					"profile", profile.Name,
+					"required_protocol", string(mchainClient.PQProtocol),
+					"err", capErr,
+				)
+				os.Exit(1)
+			}
+		}
 		// Dashboard signing — populates the new fields independently
 		// of the internal keygen path. Both endpoints can be reached
 		// from the same Client; the production deployment will set
@@ -1088,6 +1124,7 @@ func main() {
 		//   LuxStrictPQBridgeProfile  → driver sends protocol="pulsar-m-65"
 		//   BridgeClassicalCompat     → driver omits protocol field; mpcd
 		//                               picks by curve (cggmp21 / frost)
+		signer.Profile = profile
 		signer.ProtocolFor = profileProtocolFor(profile)
 		// Runtime withdrawal kill-switch: re-check the per-token
 		// isWithdrawalEnabled gate at sign time against the same parsed
@@ -1303,9 +1340,14 @@ func main() {
 			"signing_driver":          signer != nil && signer.Running(),
 			"broadcast_driver":        bcastDriver != nil && bcastDriver.Running(),
 			"refund_driver":           refundDriver != nil && refundDriver.Running(),
-			"profile":                 profile.Name,
-			"post_quantum_end_to_end": profile.IsPostQuantumEndToEnd(),
-			"ha":                      haSt,
+			"profile":                  profile.Name,
+			"strict_pq_native":         true,
+			"pq_schemes":               []string{"corona", "pulsar", "magnetar"},
+			"post_quantum_end_to_end":  profile.IsPostQuantumEndToEnd(),
+			"classical_ec_allowed":     profile.ClassicalECAllowed(),
+			"external_classical_edges": profile.ClassicalECAllowed(),
+			"pq_protocol":              protocolForLabel(profile),
+			"ha":                       haSt,
 		}
 		if watcher != nil {
 			body["watcher_stats"] = watcher.Stats()
@@ -1492,7 +1534,13 @@ func envBool(k string, fallback bool) bool {
 // an operator who typos the profile name must see the error rather
 // than ship under the wrong posture.
 func selectProfile(name string) (*bridge.BridgeProfile, error) {
-	switch name {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "pq-only", "bridge-pq-only":
+		p := bridge.BridgePQOnlyProfile
+		return &p, nil
+	case "pq-edge", "pq-hybrid", "bridge-pq-edge", "bridge-pq-hybrid":
+		p := bridge.BridgePQHybridProfile
+		return &p, nil
 	case "strict-pq", "lux-strict-pq", "lux-strict-pq-bridge":
 		p := bridge.LuxStrictPQBridgeProfile
 		return &p, nil
@@ -1500,8 +1548,35 @@ func selectProfile(name string) (*bridge.BridgeProfile, error) {
 		p := bridge.BridgeClassicalCompat
 		return &p, nil
 	default:
-		return nil, fmt.Errorf("unknown bridge profile %q (valid: strict-pq, classical-compat)", name)
+		return nil, fmt.Errorf("unknown bridge profile %q (valid: pq-only, pq-edge, pq-hybrid, strict-pq, classical-compat)", name)
 	}
+}
+
+// applyPQProtocolOverride lets operators select among the native PQ threshold
+// schemes (pulsar-m-65 / pulsar, corona, magnetar) under PQ profiles while
+// failing closed on unknown or excluded hybrid schemes (e.g. X-Wing).
+func applyPQProtocolOverride(p *bridge.BridgeProfile, override string) error {
+	trimmed := strings.ToLower(strings.TrimSpace(override))
+	if trimmed == "" || p == nil {
+		return nil
+	}
+	switch trimmed {
+	case "pulsar", "pulsar-m-65", "pulsar-65":
+		p.SourceFinalityScheme = bridge.SchemePulsarM65
+		p.DestFinalityScheme = bridge.SchemePulsarM65
+	case "pulsar-m-87":
+		p.SourceFinalityScheme = bridge.SchemePulsarM87
+		p.DestFinalityScheme = bridge.SchemePulsarM87
+	case "corona":
+		p.SourceFinalityScheme = bridge.SchemeCorona
+		p.DestFinalityScheme = bridge.SchemeCorona
+	case "magnetar":
+		p.SourceFinalityScheme = bridge.SchemeMagnetar
+		p.DestFinalityScheme = bridge.SchemeMagnetar
+	default:
+		return fmt.Errorf("unsupported BRIDGE_PQ_PROTOCOL %q (valid: pulsar-m-65, pulsar, corona, magnetar; x-wing is excluded from strict-PQ)", override)
+	}
+	return nil
 }
 
 // profileProtocolFor maps the active bridge profile's finality scheme
@@ -1545,6 +1620,10 @@ func protocolForScheme(scheme string) mchain.Protocol {
 		return mchain.ProtocolPulsarM65
 	case bridge.SchemePulsarM87:
 		return mchain.ProtocolPulsarM87
+	case bridge.SchemeCorona:
+		return mchain.ProtocolCorona
+	case bridge.SchemeMagnetar:
+		return mchain.ProtocolMagnetar
 	default:
 		return mchain.ProtocolDefault
 	}

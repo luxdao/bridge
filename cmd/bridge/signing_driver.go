@@ -17,6 +17,7 @@ import (
 
 	luxlog "lux.network/log"
 
+	"lux.network/bridge"
 	"lux.network/bridge/internal/mchain"
 	"lux.network/bridge/internal/txassembler"
 	"lux.network/bridge/internal/xrpl"
@@ -197,18 +198,16 @@ type SigningDriver struct {
 
 	// ProtocolFor, when set, decides which threshold-signature protocol
 	// to request from mpcd for a given curve. The daemon's main.go
-	// wires this from the active bridge.BridgeProfile — LuxStrictPQ
-	// returns ProtocolPulsarM65, BridgeClassicalCompat returns
-	// ProtocolDefault (let mpcd pick by curve). Nil disables the
-	// override path entirely (every swap goes through the curve-driven
-	// classical defaults).
-	//
-	// When ProtocolFor returns a non-default value AND the underlying
-	// signer satisfies ProtocolSigner, signOnCurve routes through
-	// SignForWalletOnProtocol so the daemon receives the "protocol"
-	// hint on the wire. Falls through to the curve-only path when the
-	// signer is a curve-only mock.
+	// wires this from the active bridge.BridgeProfile — pq-only / LuxStrictPQ
+	// returns ProtocolPulsarM65 (or corona/magnetar), BridgeClassicalCompat
+	// returns ProtocolDefault (let mpcd pick by curve).
 	ProtocolFor func(curve mchain.Curve) mchain.Protocol
+
+	// Profile is the active bridge security profile (pq-only, pq-hybrid,
+	// strict-pq, classical-compat). When set and !Profile.ClassicalECAllowed()
+	// (pq-only / strict-pq), signing refuses external classical destinations
+	// and never falls back to classical ECDSA/EdDSA signing.
+	Profile *bridge.BridgeProfile
 
 	// WithdrawalEnabled, when set, is the authoritative runtime gate that
 	// mirrors the create-time check in swapsCreateNative. Before claiming
@@ -889,7 +888,7 @@ func (d *SigningDriver) signOne(ctx context.Context, sw *Swap) {
 	sigCtx, cancel := context.WithTimeout(ctx, d.perSignTimeout)
 	defer cancel()
 
-	res, err := d.signer.SignForWallet(sigCtx, walletID, msgHex)
+	res, err := d.signForNetwork(sigCtx, sw.DestinationNetwork, walletID, msgHex, mchain.CurveSecp256k1)
 	if err != nil {
 		d.failures.Add(1)
 		if d.logger != nil {
@@ -1271,9 +1270,67 @@ func (d *SigningDriver) signOneSOL(ctx context.Context, sw *Swap, walletID, send
 // the session to the named PQ stack (pulsar-m-65, corona, …). This is
 // the seam between the bridge profile gate and the mpcd request body.
 func (d *SigningDriver) signOnCurve(ctx context.Context, walletID, messageHex string, curve mchain.Curve) (*mchain.SignResult, error) {
+	return d.signForNetwork(ctx, "", walletID, messageHex, curve)
+}
+
+// signForNetwork enforces the active BridgeProfile before dispatching to MPC:
+//   - Under pq-only / strict-pq (!ClassicalECAllowed): refuses external
+//     classical chains and NEVER falls back to classical SignForWallet —
+//     requires a PQ Protocol and ProtocolSigner (fail closed).
+//   - Under pq-hybrid: native Lux/Hanzo/Zoo networks route through PQ
+//     ProtocolSigner; external classical edge chains route through classical
+//     curve signing.
+//   - Under classical-compat / nil profile: preserves curve-driven dispatch.
+func (d *SigningDriver) signForNetwork(ctx context.Context, destinationNetwork, walletID, messageHex string, curve mchain.Curve) (*mchain.SignResult, error) {
 	if _, ok := d.checkFence(ctx); !ok {
 		return nil, ErrNotWriterLeader
 	}
+
+	strictPQOnly := d.Profile != nil && !d.Profile.ClassicalECAllowed()
+	pqHybrid := d.Profile != nil && d.Profile.ProfileID == uint32(bridge.BridgeProfileIDPQHybrid)
+
+	if strictPQOnly {
+		if destinationNetwork != "" && !bridge.IsNativePQNetwork(destinationNetwork) {
+			return nil, fmt.Errorf("%w: destination network %q requires classical EC signing, forbidden under %s",
+				bridge.ErrBridgeProfileForbidden, destinationNetwork, d.Profile.Name)
+		}
+		var proto mchain.Protocol
+		if d.ProtocolFor != nil {
+			proto = d.ProtocolFor(curve)
+		}
+		if proto == mchain.ProtocolDefault || !proto.IsPostQuantum() {
+			return nil, fmt.Errorf("%w: non-PQ protocol %q forbidden under %s",
+				bridge.ErrBridgeProfileForbidden, proto, d.Profile.Name)
+		}
+		ps, ok := d.signer.(ProtocolSigner)
+		if !ok {
+			return nil, fmt.Errorf("%w: MPC signer does not implement ProtocolSigner required by %s",
+				bridge.ErrBridgeProfileForbidden, d.Profile.Name)
+		}
+		return ps.SignForWalletOnProtocol(ctx, walletID, messageHex, mchain.CurveForPQProtocol(proto), proto)
+	}
+
+	if pqHybrid {
+		// Native Lux/Hanzo/Zoo crossings MUST use PQ threshold signing;
+		// external classical chains (ETH/Base/BSC/Polygon/BTC/SOL) use
+		// explicit classical edge signing.
+		if destinationNetwork != "" && bridge.IsNativePQNetwork(destinationNetwork) {
+			if d.ProtocolFor != nil {
+				if proto := d.ProtocolFor(curve); proto != mchain.ProtocolDefault && proto.IsPostQuantum() {
+					if ps, ok := d.signer.(ProtocolSigner); ok {
+						return ps.SignForWalletOnProtocol(ctx, walletID, messageHex, mchain.CurveForPQProtocol(proto), proto)
+					}
+					return nil, fmt.Errorf("%w: MPC signer lacks ProtocolSigner for native PQ route %q",
+						bridge.ErrBridgeProfileForbidden, destinationNetwork)
+				}
+			}
+		}
+		if cs, ok := d.signer.(CurveSigner); ok {
+			return cs.SignForWalletOnCurve(ctx, walletID, messageHex, curve)
+		}
+		return d.signer.SignForWallet(ctx, walletID, messageHex)
+	}
+
 	if d.ProtocolFor != nil {
 		if proto := d.ProtocolFor(curve); proto != mchain.ProtocolDefault {
 			if ps, ok := d.signer.(ProtocolSigner); ok {
@@ -1598,7 +1655,7 @@ func (d *SigningDriver) signOneXRP(ctx context.Context, sw *Swap, walletID, send
 	sigCtx, cancel := context.WithTimeout(ctx, d.perSignTimeout)
 	defer cancel()
 
-	res, err := d.signer.SignForWallet(sigCtx, walletID, msgHex)
+	res, err := d.signForNetwork(sigCtx, sw.DestinationNetwork, walletID, msgHex, mchain.CurveSecp256k1)
 	if err != nil {
 		d.failures.Add(1)
 		if d.logger != nil {

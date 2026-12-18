@@ -35,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"lux.network/bridge"
 	"lux.network/bridge/internal/xrpl"
 )
 
@@ -73,7 +74,35 @@ const (
 	CurveSecp256k1 Curve = "secp256k1"
 	// CurveEd25519 = EdDSA on Ed25519 via FROST. SOL + TON + DOT + Cardano.
 	CurveEd25519 Curve = "ed25519"
+	// CurvePulsar = LP-4015 threshold FIPS 204 ML-DSA-65 (Lux / Hanzo / Zoo PQ custody).
+	CurvePulsar Curve = "pulsar"
+	// CurveCorona = Module-LWE threshold signatures (Corona-SHA3).
+	CurveCorona Curve = "corona"
+	// CurveMagnetar = FIPS 205 SLH-DSA hash-based PQ signatures.
+	CurveMagnetar Curve = "magnetar"
 )
+
+// IsPostQuantum reports whether c names a native post-quantum scheme.
+func (c Curve) IsPostQuantum() bool {
+	switch c {
+	case CurvePulsar, CurveCorona, CurveMagnetar:
+		return true
+	default:
+		return false
+	}
+}
+
+// CurveForPQProtocol returns the mpcd wire curve identifier for a PQ Protocol.
+func CurveForPQProtocol(p Protocol) Curve {
+	switch p {
+	case ProtocolCorona:
+		return CurveCorona
+	case ProtocolMagnetar:
+		return CurveMagnetar
+	default:
+		return CurvePulsar
+	}
+}
 
 // CurveFor returns the canonical curve for a given address family.
 // Used to populate the `curve` field on the keygen + sign request
@@ -189,15 +218,21 @@ func AddressTypeFor(networkInternalName string) (AddressType, bool) {
 // release side; mpcd's legacy P2PKH is preserved on the wire only for
 // SDK back-compat.
 type keygenResult struct {
-	WalletID    string `json:"wallet_id"`
-	ECDSAPubKey string `json:"ecdsa_pub_key"`
-	EDDSAPubKey string `json:"eddsa_pub_key"`
-	ETHAddress  string `json:"eth_address"`
-	EVMAddress  string `json:"evm_address"`
-	BTCAddress  string `json:"btc_address"`
-	SOLAddress  string `json:"sol_address"`
-	ResultType  string `json:"result_type"`
-	Error       string `json:"error"`
+	WalletID       string `json:"wallet_id"`
+	ECDSAPubKey    string `json:"ecdsa_pub_key"`
+	EDDSAPubKey    string `json:"eddsa_pub_key"`
+	PulsarPubKey   string `json:"pulsar_pub_key"`
+	CoronaPubKey   string `json:"corona_pub_key"`
+	MagnetarPubKey string `json:"magnetar_pub_key"`
+	PQAddress      string `json:"pq_address"`
+	Protocol       string `json:"protocol"`
+	PQThreshold    bool   `json:"pq_threshold"`
+	ETHAddress     string `json:"eth_address"`
+	EVMAddress     string `json:"evm_address"`
+	BTCAddress     string `json:"btc_address"`
+	SOLAddress     string `json:"sol_address"`
+	ResultType     string `json:"result_type"`
+	Error          string `json:"error"`
 }
 
 // Wallet is the public result of a keygen for one bridge deposit OR for
@@ -238,6 +273,14 @@ type Wallet struct {
 	// address IS the pubkey base58-encoded, so SOL doesn't need this
 	// field — the address slot carries everything.
 	EDDSAPubKeyHex string `json:"eddsa_pub_key_hex,omitempty"`
+
+	// PQPubKeyHex carries the hex-encoded canonical PQ public key (PULG /
+	// CORG / MAGG) when the wallet was minted under a PQ scheme.
+	PQPubKeyHex string `json:"pq_pub_key_hex,omitempty"`
+
+	// PQProtocol names the PQ scheme ("pulsar", "corona", "magnetar") used to
+	// mint PQPubKeyHex. Empty for classical wallets.
+	PQProtocol string `json:"pq_protocol,omitempty"`
 }
 
 // LegacyDepositString returns the "wallet_name###address" string the
@@ -286,6 +329,19 @@ var ErrSubstrateNotImplemented = errors.New(
 // so the operator knows the MPC cluster's response shape changed.
 var ErrMissingPubKey = errors.New(
 	"mchain: substrate keygen response missing ecdsa_pub_key — cluster cannot derive SS58 address",
+)
+
+// ErrClassicalFallbackForbidden is returned when RequirePQ is enabled (e.g.
+// BRIDGE_PROFILE=pq-only) and a caller or cluster attempts to fall back to a
+// classical elliptic-curve keygen or signature.
+var ErrClassicalFallbackForbidden = errors.New(
+	"mchain: classical elliptic-curve fallback forbidden under pq-only profile",
+)
+
+// ErrMPCPQUnsupported is returned when CheckPQCapability detects that the
+// configured mpcd cluster does not advertise post-quantum threshold support.
+var ErrMPCPQUnsupported = errors.New(
+	"mchain: mpcd cluster does not advertise required post-quantum threshold support",
 )
 
 // =============================================================================
@@ -352,10 +408,88 @@ type Client struct {
 	// MPC dashboard with permissions=["sign"] and pass it here.
 	DashboardAPIKey string
 
+	// RequirePQ enforces fail-closed post-quantum custody (BRIDGE_PROFILE=pq-only):
+	// keygen requests target PQProtocol (default pulsar-m-65), classical
+	// fallbacks are refused, and responses lacking PQ public keys are rejected.
+	RequirePQ bool
+
+	// PQHybrid enables PQ threshold custody for native Lux/Hanzo/Zoo networks
+	// while permitting classical ECDSA/EdDSA strictly on external classical edges.
+	PQHybrid bool
+
+	// PQProtocol pins the PQ threshold protocol requested from mpcd ("pulsar-m-65",
+	// "pulsar", "corona", or "magnetar"). Defaults to ProtocolPulsarM65 when
+	// RequirePQ or PQHybrid is enabled.
+	PQProtocol Protocol
+
 	// sessions caches dashboard session IDs by (walletID, orgID).
 	// Lazily initialized — sessionsOnce guards the first access.
 	sessions     *sessionCache
 	sessionsOnce sync.Once
+}
+
+// CheckPQCapability queries GET ${APIURL}/healthz and fails closed if mpcd does
+// not advertise pq_threshold=true and the required PQ scheme ("pulsar",
+// "corona", or "magnetar").
+func (c *Client) CheckPQCapability(ctx context.Context, required Protocol) error {
+	if c.APIURL == "" {
+		return fmt.Errorf("%w: APIURL not configured", ErrMPCPQUnsupported)
+	}
+	if required == ProtocolDefault {
+		required = ProtocolPulsarM65
+	}
+	wantScheme := required.CanonicalPQScheme()
+	if wantScheme == "" {
+		return fmt.Errorf("%w: protocol %q is not a post-quantum scheme", ErrClassicalFallbackForbidden, required)
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(callCtx, http.MethodGet,
+		strings.TrimRight(c.APIURL, "/")+"/healthz", nil)
+	if err != nil {
+		return fmt.Errorf("%w: build healthz request: %v", ErrMPCPQUnsupported, err)
+	}
+	req.Header.Set("Accept", "application/json")
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return fmt.Errorf("%w: healthz probe failed: %v", ErrMPCPQUnsupported, err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("%w: healthz HTTP %d: %s", ErrMPCPQUnsupported, resp.StatusCode, truncate(body, 200))
+	}
+
+	var hz struct {
+		PQThreshold bool     `json:"pq_threshold"`
+		PQSchemes   []string `json:"pq_schemes"`
+		Protocols   []string `json:"protocols"`
+	}
+	if err := json.Unmarshal(body, &hz); err != nil {
+		return fmt.Errorf("%w: decode healthz: %v", ErrMPCPQUnsupported, err)
+	}
+	if !hz.PQThreshold {
+		return fmt.Errorf("%w: mpcd healthz reports pq_threshold=false", ErrMPCPQUnsupported)
+	}
+	for _, s := range hz.PQSchemes {
+		if strings.EqualFold(s, wantScheme) {
+			return nil
+		}
+	}
+	for _, p := range hz.Protocols {
+		if strings.EqualFold(p, wantScheme) || strings.EqualFold(p, string(required)) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: mpcd healthz missing required PQ scheme %q (pq_schemes=%v protocols=%v)",
+		ErrMPCPQUnsupported, wantScheme, hz.PQSchemes, hz.Protocols)
 }
 
 // New constructs a Client pointing at apiURL with no Bearer token and
@@ -493,18 +627,42 @@ func (c *Client) KeygenForDepositWithOrg(ctx context.Context, networkInternalNam
 	walletID := c.buildWalletID(networkInternalName)
 	curve := CurveFor(addrType)
 
-	body, err := json.Marshal(map[string]string{
+	// Decide whether this keygen uses a native post-quantum threshold scheme.
+	// Under RequirePQ (BRIDGE_PROFILE=pq-only): external classical chains are
+	// refused fail-closed, and native Lux/Hanzo/Zoo chains MUST mint PQ keys.
+	// Under PQHybrid (BRIDGE_PROFILE=pq-hybrid): native Lux/Hanzo/Zoo chains
+	// mint PQ keys, while external classical edges keep their classical curve.
+	usePQ := false
+	pqProto := c.PQProtocol
+	if c.RequirePQ {
+		if !bridge.IsNativePQNetwork(networkInternalName) {
+			return nil, fmt.Errorf("%w: keygen for external classical network %q refused under pq-only",
+				ErrClassicalFallbackForbidden, networkInternalName)
+		}
+		usePQ = true
+	} else if c.PQHybrid && bridge.IsNativePQNetwork(networkInternalName) {
+		usePQ = true
+	}
+
+	reqBody := map[string]string{
 		"org_id":    orgID,
 		"wallet_id": walletID,
-		// curve switches the cluster between ECDSA/secp256k1 and
-		// Ed25519/FROST. The live mpcd daemon ignores unknown keys, so
-		// older deployments that don't yet honour curve will fall back
-		// to their compile-time default (secp256k1) — that produces an
-		// EVM-shaped keygen which the SOL address picker then rejects
-		// downstream with a clear error. New deployments honour the
-		// hint and return an eddsa_pub_key + sol_address slot.
-		"curve": string(curve),
-	})
+		"curve":     string(curve),
+	}
+	if usePQ {
+		if pqProto == ProtocolDefault {
+			pqProto = ProtocolPulsarM65
+		}
+		if !pqProto.IsPostQuantum() {
+			return nil, fmt.Errorf("%w: non-PQ protocol %q configured for PQ keygen",
+				ErrClassicalFallbackForbidden, pqProto)
+		}
+		pqCurve := CurveForPQProtocol(pqProto)
+		reqBody["curve"] = string(pqCurve)
+		reqBody["protocol"] = string(pqProto)
+	}
+
+	body, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("mchain: marshal keygen body: %w", err)
 	}
@@ -564,6 +722,17 @@ func (c *Client) KeygenForDepositWithOrg(ctx context.Context, networkInternalNam
 		}
 	}
 
+	pqPubHex := firstNonEmpty(result.PulsarPubKey, result.CoronaPubKey, result.MagnetarPubKey)
+	if usePQ {
+		if pqPubHex == "" {
+			return nil, fmt.Errorf("%w: mpcd keygen returned no PQ public key (got classical response for %s)",
+				ErrMPCPQUnsupported, networkInternalName)
+		}
+		if result.PQAddress != "" && result.EVMAddress == "" && result.ETHAddress == "" {
+			result.EVMAddress = result.PQAddress
+		}
+	}
+
 	address, err := pickAddress(&result, addrType, networkInternalName)
 	if err != nil {
 		return nil, err
@@ -581,12 +750,17 @@ func (c *Client) KeygenForDepositWithOrg(ctx context.Context, networkInternalNam
 	// (BTC release flow needs it for the witness stack; XRP release
 	// flow embeds it in the Payment's SigningPubKey; DOT signing
 	// derives AccountId32). Best-effort: if the keygen didn't return
-	// one (ed25519-only path), leave nil.
+	// one (ed25519-only or PQ-only path), leave nil.
 	var ecdsaPubKey []byte
 	if result.ECDSAPubKey != "" {
 		if decoded, derr := hex.DecodeString(strings.TrimPrefix(result.ECDSAPubKey, "0x")); derr == nil {
 			ecdsaPubKey = compressSecp256k1Pubkey(decoded)
 		}
+	}
+
+	pqProtoLabel := result.Protocol
+	if pqProtoLabel == "" && usePQ {
+		pqProtoLabel = pqProto.CanonicalPQScheme()
 	}
 
 	return &Wallet{
@@ -595,6 +769,8 @@ func (c *Client) KeygenForDepositWithOrg(ctx context.Context, networkInternalNam
 		AddressType:    addrType,
 		ECDSAPubKey:    ecdsaPubKey,
 		EDDSAPubKeyHex: result.EDDSAPubKey,
+		PQPubKeyHex:    pqPubHex,
+		PQProtocol:     pqProtoLabel,
 	}, nil
 }
 
@@ -616,6 +792,7 @@ type signResultWire struct {
 	WalletID   string `json:"wallet_id"`
 	Signature  string `json:"signature"`
 	SessionID  string `json:"session_id"`
+	Protocol   string `json:"protocol"`
 	ResultType string `json:"result_type"`
 	Status     string `json:"status"`
 	Error      string `json:"error"`
@@ -757,6 +934,15 @@ func (c *Client) SignForWalletOnProtocolWithOrg(ctx context.Context, walletID, m
 		return nil, &MPCError{Op: "sign", Message: "org_id required (set Client.OrgID or pass per-call)"}
 	}
 
+	// Fail-closed under BRIDGE_PROFILE=pq-only: never silently downgrade to a
+	// classical curve/protocol (cggmp21 / frost / default ECDSA).
+	if c.RequirePQ {
+		if protocol == ProtocolDefault || !protocol.IsPostQuantum() {
+			return nil, fmt.Errorf("%w: sign request with protocol=%q curve=%q refused under pq-only",
+				ErrClassicalFallbackForbidden, protocol, curve)
+		}
+	}
+
 	// Production path: dashboard API. The live mpcd v2026-05 daemon
 	// only serves /sign through the dashboard listener (port 8081),
 	// gated by JWT or X-API-Key. EnsureDashboardSession lazily mints
@@ -775,15 +961,24 @@ func (c *Client) SignForWalletOnProtocolWithOrg(ctx context.Context, walletID, m
 	sha256sum := sha256.Sum256([]byte(orgID + "|" + walletID + "|" + messageHex))
 	idempotencyKey := hex.EncodeToString(sha256sum[:16])
 
+	wireNetwork := SignNetworkFor(addrType)
+	wireCurve := string(curve)
+	if protocol.IsPostQuantum() {
+		if scheme := protocol.CanonicalPQScheme(); scheme != "" {
+			wireNetwork = scheme
+			wireCurve = scheme
+		}
+	}
+
 	legacyBody := map[string]string{
 		"org_id":          orgID,
 		"wallet_id":       walletID,
-		"network":         SignNetworkFor(addrType),
+		"network":         wireNetwork,
 		"payload_hash":    strings.TrimPrefix(strings.TrimPrefix(messageHex, "0x"), "0X"),
 		"message":         messageHex,
 		"idempotency_key": idempotencyKey,
-		// curve is forwarded so legacy mocks can branch on it.
-		"curve": string(curve),
+		// curve is forwarded so mpcd and legacy mocks can branch on it.
+		"curve": wireCurve,
 	}
 	// Same opt-in semantic as the dashboard path: omit "protocol" when
 	// ProtocolDefault so legacy mocks that pre-date the enum keep
@@ -867,6 +1062,10 @@ func (c *Client) SignForWalletOnProtocolWithOrg(ctx context.Context, walletID, m
 			Op:      "sign",
 			Message: "no signature returned from MPC cluster",
 		}
+	}
+	if c.RequirePQ && result.Protocol != "" && !Protocol(result.Protocol).IsPostQuantum() {
+		return nil, fmt.Errorf("%w: mpcd returned classical protocol %q under pq-only",
+			ErrClassicalFallbackForbidden, result.Protocol)
 	}
 
 	return &SignResult{
@@ -986,4 +1185,13 @@ func truncate(b []byte, n int) string {
 		return string(b)
 	}
 	return string(b[:n]) + "…"
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }

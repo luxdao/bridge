@@ -51,11 +51,14 @@ const (
 	// Lee-shelat. Niche threshold = exactly 2.
 	ProtocolDoerner Protocol = "doerner"
 
-	// ProtocolPulsarM65 is the Module-LWE threshold signature at NIST
-	// Category 1 (M-65 parameter set, ≈ 128-bit classical security).
-	// PQ-safe, leaderless, permissionless-safe by design. Default PQ
-	// lane for general bridge swaps.
+	// ProtocolPulsarM65 is the LP-4015 Module-LWE threshold FIPS 204
+	// ML-DSA-65 signature (M-65 parameter set, NIST Category 3).
+	// PQ-safe, dealerless Mithril RSS, no-reconstruct hyperball signing.
+	// Default PQ lane for Lux <-> Hanzo <-> Zoo native crossings.
 	ProtocolPulsarM65 Protocol = "pulsar-m-65"
+
+	// ProtocolPulsar is the canonical alias for Pulsar-65 on mpcd HTTP APIs.
+	ProtocolPulsar Protocol = "pulsar"
 
 	// ProtocolPulsarM87 is Pulsar at NIST Category 3 (M-87 parameter
 	// set, ≈ 192-bit classical security). Reserved for higher-value
@@ -82,10 +85,25 @@ const (
 // false — the inferred default is always classical.
 func (p Protocol) IsPostQuantum() bool {
 	switch p {
-	case ProtocolPulsarM65, ProtocolPulsarM87, ProtocolCorona, ProtocolMagnetar:
+	case ProtocolPulsar, ProtocolPulsarM65, ProtocolPulsarM87, ProtocolCorona, ProtocolMagnetar:
 		return true
 	default:
 		return false
+	}
+}
+
+// CanonicalPQScheme returns the mpcd canonical PQ scheme name ("pulsar",
+// "corona", or "magnetar") for a post-quantum Protocol, or "" otherwise.
+func (p Protocol) CanonicalPQScheme() string {
+	switch p {
+	case ProtocolPulsar, ProtocolPulsarM65, ProtocolPulsarM87:
+		return "pulsar"
+	case ProtocolCorona:
+		return "corona"
+	case ProtocolMagnetar:
+		return "magnetar"
+	default:
+		return ""
 	}
 }
 
