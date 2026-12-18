@@ -1,6 +1,6 @@
 module github.com/luxfi/bridge/opnet-watcher
 
-go 1.26.4
+go 1.27.1
 
 require (
 	github.com/luxfi/bridge v1.1.2

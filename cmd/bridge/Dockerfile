@@ -20,7 +20,7 @@ RUN pnpm -C app/bridge build && \
     cp -r app/bridge/dist /ui-out
 
 # ── 2. Go build ───────────────────────────────────────────────────────────
-FROM golang:1.26.5-alpine AS go-build
+FROM golang:1.27-alpine AS go-build
 ENV GOTOOLCHAIN=auto
 WORKDIR /src
 RUN apk add --no-cache git ca-certificates tzdata \
