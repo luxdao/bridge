@@ -14,6 +14,8 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	hanzo.ai/ha v1.1.4
 	lux.network/log v1.6.5
+	lux.network/magnetar v1.4.2
+	lux.network/pulsar v1.9.8
 	lux.network/zapdb v1.10.8
 	zap-proto.io/fiber/v3 v3.4.2
 	zap-proto.io/zip v1.37.51
@@ -135,13 +137,11 @@ require (
 	lux.network/ids v1.3.6 // indirect
 	lux.network/lattice/v7 v7.1.9 // indirect
 	lux.network/lens v0.2.4 // indirect
-	lux.network/magnetar v1.4.2 // indirect
 	lux.network/math v1.5.6 // indirect
 	lux.network/mdns v0.2.2 // indirect
 	lux.network/metric v1.11.5 // indirect
 	lux.network/mlwe v0.3.1 // indirect
 	lux.network/mock v0.2.1 // indirect
-	lux.network/pulsar v1.9.8 // indirect
 	lux.network/sampler v1.2.1 // indirect
 	lux.network/threshold v1.12.19 // indirect
 	lux.network/zap v1.2.13 // indirect
