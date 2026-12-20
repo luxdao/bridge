@@ -18,6 +18,7 @@ func standaloneRig(t *testing.T, cfg Config) *testRig {
 	t.Helper()
 	store := NewInMemoryStore()
 	api := NewAPI(cfg, "", nil, nil, nil, store)
+	api.prices.market = luxMarket
 	app, admin := listeners(api)
 	return &testRig{app: app, admin: admin, store: store, api: api}
 }
@@ -114,7 +115,7 @@ func TestSwapsCreate_RefusesWhenThereIsNoPrice(t *testing.T) {
 	if len(swaps) != 1 {
 		t.Fatalf("stored %d swaps, want 1", len(swaps))
 	}
-	want, _ := standaloneQuote("ETH", "LUX", 1, nil)
+	want, _ := rig.api.prices.standaloneQuote(t.Context(), "ETH", "LUX", 1)
 	if got := swaps[0].ReceiveAmount; got != want.ReceiveAmount || got <= 1 {
 		t.Errorf("receive amount = %v, want the quote %v", got, want.ReceiveAmount)
 	}

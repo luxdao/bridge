@@ -116,6 +116,7 @@ func TestStandaloneQuoteAndSwapsWithoutBChain(t *testing.T) {
 	store := NewInMemoryStore()
 	// Both backend == "" AND bchain == nil (standalone MPC deployment!)
 	api := NewAPI(cfg, "", nil, mc, nil, store)
+	api.prices.market = luxMarket
 	public, admin := listeners(api)
 
 	// 1. Cross-ticker quote into AI: 2000 LUX ($40 @ $0.02) -> 4000 AI (@ $0.01/AI).
@@ -244,7 +245,8 @@ func TestRegisterConfigTokens_PopulatesCustomERC20s(t *testing.T) {
 func TestStandaloneQuote_CrossAssetPairs(t *testing.T) {
 	t.Setenv("BRIDGE_COINGECKO", "false")
 	// 160000 LUX @ $0.02 = $3200 gross, 0.1% fee ($3.20), net $3196.80 / $3200 = 0.999 ETH
-	q, ok := standaloneQuote("LUX", "ETH", 160000, nil)
+	p := prices{market: luxMarket}
+	q, ok := p.standaloneQuote(t.Context(), "LUX", "ETH", 160000)
 	if !ok {
 		t.Fatal("expected standaloneQuote(LUX->ETH) to succeed")
 	}
@@ -253,7 +255,7 @@ func TestStandaloneQuote_CrossAssetPairs(t *testing.T) {
 	}
 
 	// 100 LUX @ $0.02 = $2 gross -> ZOO @ $0.01 = 199.8 ZOO net, 0.2 ZOO fee ($0.002)
-	q2, ok := standaloneQuote("LUX", "ZOO", 100, nil)
+	q2, ok := p.standaloneQuote(t.Context(), "LUX", "ZOO", 100)
 	if !ok {
 		t.Fatal("expected standaloneQuote(LUX->ZOO) to succeed")
 	}
@@ -262,7 +264,7 @@ func TestStandaloneQuote_CrossAssetPairs(t *testing.T) {
 	}
 
 	// Unpriced asset still fails closed.
-	if _, ok := standaloneQuote("LUX", "UNOBTAINIUM", 10, nil); ok {
+	if _, ok := p.standaloneQuote(t.Context(), "LUX", "UNOBTAINIUM", 10); ok {
 		t.Error("expected standaloneQuote(LUX->UNOBTAINIUM) to return false")
 	}
 }

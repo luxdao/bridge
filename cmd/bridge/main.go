@@ -611,6 +611,17 @@ func main() {
 	api.SetProfile(profile)
 	api.SetBTCRules(btcRules)
 	api.SetTokens(tokenRegistry)
+	if len(cfg.Markets) > 0 {
+		venues, err := newMarkets(cfg.Markets, overrides)
+		if err != nil {
+			logger.Error("invalid markets config", "err", err)
+			os.Exit(1)
+		}
+		api.SetMarkets(venues)
+		for _, m := range cfg.Markets {
+			logger.Info("market prices enabled", "network", m.Network, "assets", len(m.Routes))
+		}
+	}
 
 	// Collect leader-only initialization hooks (executed synchronously at boot
 	// in standalone mode, or inside Quasar HA OnPromote once this replica holds

@@ -191,6 +191,7 @@ func TestV1BridgeQuote_ValidationAndSecurity(t *testing.T) {
 	cfg.Tokens = append(cfg.Tokens, Token{Network: "ETHEREUM_MAINNET", Asset: "UNOBTAINIUM"})
 	store := NewInMemoryStore()
 	api := NewAPI(cfg, "", nil, nil, nil, store)
+	api.prices.market = luxMarket
 	public, admin := listeners(api)
 
 	// 1. Missing required parameters → 400 missing_params.

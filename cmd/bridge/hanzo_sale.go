@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,7 @@ const hanzoAISalePriceUSD = 0.01
 
 // hanzoSaleReferenceRates maps uppercase source/destination asset tickers to
 // reference USD rates for standalone quotes when --bchain-url is not configured.
+// LUX and ZOO are not here: the market prices them (see prices).
 var hanzoSaleReferenceRates = map[string]float64{
 	"BTC":   95000,
 	"WBTC":  95000,
@@ -38,10 +40,6 @@ var hanzoSaleReferenceRates = map[string]float64{
 	"LUSDT": 1,
 	"DAI":   1,
 	"XDAI":  1,
-	"LUX":   0.02,
-	"WLUX":  0.02,
-	"ZOO":   0.01,
-	"WZOO":  0.01,
 	"AI":    hanzoAISalePriceUSD,
 	"PARS":  0.01,
 	"OSG":   0.01,
@@ -197,8 +195,8 @@ func roundQuoteFloat(v float64) float64 {
 // standaloneQuote computes a quote without B-Chain for:
 //  1. Same-ticker bridges (e.g. LUX->LUX, USDC->USDC, LUX->wLUX): receive = amount*0.999, fee = amount*0.001.
 //  2. Cross-ticker into AI (destination_asset == "AI"): USD value / $0.01 per AI (100 AI per $1).
-//  3. Cross-ticker between priced assets (e.g. LUX->ETH, ETH->LUX, LUX->ZOO): 0.1% bridge fee via USD spot/reference rates.
-func standaloneQuote(srcAsset, dstAsset string, amount float64, saleAssets map[string]txassembler.SaleAsset) (serverQuote, bool) {
+//  3. Cross-ticker between priced assets (e.g. LUX->ETH, ETH->LUX, LUX->ZOO): what the source converts to, less the 0.1% bridge fee.
+func (p prices) standaloneQuote(ctx context.Context, srcAsset, dstAsset string, amount float64) (serverQuote, bool) {
 	if amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
 		return serverQuote{}, false
 	}
@@ -209,8 +207,8 @@ func standaloneQuote(srcAsset, dstAsset string, amount float64, saleAssets map[s
 		net := roundQuoteFloat(amount * 0.999)
 		min := roundQuoteFloat(net * (1 - DefaultSlippage))
 		feeUSD := 0.0
-		if rate := resolveStandaloneRateUSD(srcAsset, saleAssets); rate > 0 {
-			feeUSD = roundQuoteFloat(fee * rate)
+		if usd, ok := p.sell(ctx, srcAsset, fee); ok {
+			feeUSD = roundQuoteFloat(usd)
 		}
 		return serverQuote{
 			ReceiveAmount:    net,
@@ -224,11 +222,10 @@ func standaloneQuote(srcAsset, dstAsset string, amount float64, saleAssets map[s
 	}
 
 	if strings.EqualFold(strings.TrimSpace(dstAsset), "AI") {
-		usdRate := resolveStandaloneRateUSD(srcAsset, saleAssets)
-		if usdRate <= 0 {
+		usdValue, ok := p.sell(ctx, srcAsset, amount)
+		if !ok {
 			return serverQuote{}, false
 		}
-		usdValue := amount * usdRate
 		net := roundQuoteFloat(usdValue / hanzoAISalePriceUSD)
 		min := roundQuoteFloat(net * (1 - DefaultSlippage))
 		return serverQuote{
@@ -241,15 +238,14 @@ func standaloneQuote(srcAsset, dstAsset string, amount float64, saleAssets map[s
 		}, true
 	}
 
-	srcRate := resolveStandaloneRateUSD(srcAsset, saleAssets)
-	dstRate := resolveStandaloneRateUSD(dstAsset, saleAssets)
-	if srcRate > 0 && dstRate > 0 {
-		grossUSD := amount * srcRate
-		feeUSD := grossUSD * 0.001
-		netUSD := grossUSD - feeUSD
-		net := roundQuoteFloat(netUSD / dstRate)
-		fee := roundQuoteFloat(feeUSD / dstRate)
+	if gross, usd, ok := p.convert(ctx, srcAsset, dstAsset, amount); ok {
+		net := roundQuoteFloat(gross * 0.999)
+		fee := roundQuoteFloat(gross * 0.001)
 		min := roundQuoteFloat(net * (1 - DefaultSlippage))
+		if usd == 0 {
+			usd, _ = p.sell(ctx, srcAsset, amount)
+		}
+		feeUSD := usd * 0.001
 		return serverQuote{
 			ReceiveAmount:    net,
 			MinReceiveAmount: min,

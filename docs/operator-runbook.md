@@ -234,6 +234,47 @@ deposited and paid on each network. See "Add a new token mapping".
 
 ---
 
+### Market prices (`markets:`)
+
+LUX and ZOO are priced from the pools lux.exchange trades on, and from
+nothing else. Each entry of `markets:` names one venue: the `network` its
+pools are on, its `factory` and `quoter`, an averaging `window` (30m when
+unset), and `routes` from a ticker to the token counted as one US dollar
+(`0xToken/fee/0xToken`, more hops allowed). The venue's chain is read
+through the same endpoint as that network's deposits
+(`--source-rpc-overrides` applies). An asset may have a route on one venue.
+
+A quote is an amount, not a rate: the lesser of
+
+1. what the venue's quoter says the pools would pay now for that amount, and
+2. the amount times the pools' average price over `window`.
+
+So a quote stops growing at the depth of the pools, and a trade that has
+just moved a pool cannot raise it. Two assets on one venue are quoted
+through its pools directly; two assets on different venues, through dollars.
+
+When the pools give no answer (endpoint down, no pool, no average for the
+whole window) the asset has no price: `/v1/bridge/quote` answers 503 and
+`POST /v1/bridge/swaps` answers 503 `price_unknown`. There is no fallback
+rate. A deployment with no `markets:` entry for LUX or ZOO cannot quote them
+across assets; same-asset bridges (LUX to WLUX) need no price.
+
+Two things to know about the pools themselves:
+
+- **Depth.** On 2026-12-20 the Lux mainnet WLUX/LUSD pool paid out about
+  5 LUSD in total, and the Zoo mainnet pool about 5 ZUSD. Any LUX or ZOO
+  swap is worth at most that until the pools hold more.
+- **Observations.** Every pool held one price observation
+  (`observationCardinality` 1). Such a pool gives no average for `window`
+  after each trade, so in a market that trades LUX and ZOO would be
+  unquoted most of the time. Call
+  `increaseObservationCardinalityNext(n)` on each routed pool (anyone may;
+  it costs gas) with `n` large enough to span the window.
+
+Assets without a route keep their source: the spot feed when
+`BRIDGE_COINGECKO=true`, then the reference table in
+`cmd/bridge/hanzo_sale.go` (AI, PARS and OSG are table-priced).
+
 ## 6. Health, logs, metrics
 
 ### Health

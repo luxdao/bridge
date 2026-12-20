@@ -19,6 +19,20 @@ type Config struct {
 	Tokens    []Token    `yaml:"tokens"`
 	Limits    Limits     `yaml:"limits"`
 	Exchanges []Exchange `yaml:"exchanges"`
+	// Markets price the assets they have routes for.
+	Markets []MarketConfig `yaml:"markets"`
+}
+
+// MarketConfig names a venue whose pools price assets of the bridge's own
+// chains.
+type MarketConfig struct {
+	Network string `yaml:"network"` // the chain the pools are on
+	Factory string `yaml:"factory"` // pool factory
+	Quoter  string `yaml:"quoter"`  // quoter
+	Window  string `yaml:"window"`  // averaging window, e.g. 30m; 30m when unset
+	// Routes maps a ticker to its path to the token counted as one US
+	// dollar: "0xToken/fee/0xToken", with further "/fee/0xToken" hops.
+	Routes map[string]string `yaml:"routes"`
 }
 
 // Brand controls the SPA's runtime config (window.ENV) and per-host assets.

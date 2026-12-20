@@ -311,7 +311,7 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 			return rpcErrToHTTP(c, err, "estimateFee")
 		}
 		quote = feeEstimateToServerQuote(est)
-	} else if q, ok := standaloneQuote(req.SourceAsset, req.DestinationAsset, req.Amount, a.saleAssets); ok {
+	} else if q, ok := a.prices.standaloneQuote(c.Context(), req.SourceAsset, req.DestinationAsset, req.Amount); ok {
 		quote = q
 	}
 	if !(quote.ReceiveAmount > 0) {

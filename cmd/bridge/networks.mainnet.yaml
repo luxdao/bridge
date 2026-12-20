@@ -482,6 +482,30 @@ tokens:
     decimals: 6
     network: CARDANO_MAINNET
 
+# Markets price the bridge's own coins from the pools lux.exchange trades on.
+# A quote is the lesser of what the pools would pay now for the amount and
+# their average price over the window, so it is bounded by their depth and a
+# trade that has just moved a pool cannot raise it. An asset with a route here
+# has no other price: when its pools give no answer, it is not quoted.
+#
+# A route is the asset's wrapped token, the pool fee in hundredths of a basis
+# point, and the token counted as one US dollar (LUSD on Lux, ZUSD on Zoo).
+# A pool holding a single observation gives no average for `window` after each
+# trade; raise its observation cardinality for a market that trades.
+markets:
+  - network: LUX_MAINNET
+    factory: "0x80bBc7C4C7a59C899D1B37BC14539A22D5830a84"
+    quoter: "0x15C729fdd833Ba675edd466Dfc63E1B737925A4c"
+    window: 30m
+    routes:
+      LUX: "0x4888E4a2Ee0F03051c72D2BD3ACf755eD3498B3E/3000/0x848Cff46eb323f323b6Bbe1Df274E40793d7f2c2"
+  - network: ZOO_MAINNET
+    factory: "0x80bBc7C4C7a59C899D1B37BC14539A22D5830a84"
+    quoter: "0x15C729fdd833Ba675edd466Dfc63E1B737925A4c"
+    window: 30m
+    routes:
+      ZOO: "0x4888E4a2Ee0F03051c72D2BD3ACf755eD3498B3E/3000/0x848Cff46eb323f323b6Bbe1Df274E40793d7f2c2"
+
 limits:
   minUSD: 10
   maxUSD: 100000

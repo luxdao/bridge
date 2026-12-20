@@ -65,7 +65,7 @@ func (a *API) quoteNative(c *zip.Ctx) error {
 	}
 
 	if a.bchain == nil {
-		if q, ok := standaloneQuote(srcTok, dstTok, amtFloat, a.saleAssets); ok {
+		if q, ok := a.prices.standaloneQuote(c.Context(), srcTok, dstTok, amtFloat); ok {
 			return c.JSON(http.StatusOK, envelope{Data: map[string]any{
 				"quote":  q,
 				"refuel": nil,

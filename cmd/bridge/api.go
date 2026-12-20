@@ -78,9 +78,8 @@ type API struct {
 	// network is refused at quote and at create.
 	assets *tokens.Registry
 
-	// saleAssets holds optional AISale bridged-asset rates configured via
-	// BRIDGE_HANZO_SALE_ASSETS for standalone AI sale quotes.
-	saleAssets map[string]txassembler.SaleAsset
+	// prices values assets for standalone quotes.
+	prices prices
 
 	// walletHealthSnapshot returns the cached per-network release-wallet
 	// canary-sign results from the WalletHealthPoller background loop.
@@ -212,7 +211,12 @@ func (a *API) SetReleaseStore(rs mchain.ReleaseWalletStore) {
 
 // SetSaleAssets wires AISale bridged-asset rate overrides for standalone quotes.
 func (a *API) SetSaleAssets(assets map[string]txassembler.SaleAsset) {
-	a.saleAssets = assets
+	a.prices.sale = assets
+}
+
+// SetMarkets wires the venues that price the assets they have routes for.
+func (a *API) SetMarkets(ms markets) {
+	a.prices.market = ms
 }
 
 func (a *API) nativeSwapsEnabled() bool {
