@@ -137,15 +137,15 @@ func main() {
 		"how often the background poller exercises a throwaway canary sign against each minted release wallet, to catch a threshold-MPC key-share desync (see wallet_health_poller.go) before a real payout hits it. Zero uses the default (10m). Results surface as bridge_release_wallet_signable{network=...} on /metrics; the poller never blocks the scrape path or a real swap.")
 	disableWalletHealthPoller := flag.Bool("disable-wallet-health-poller", false,
 		"disable the release-wallet canary-sign health poller. The canary sign is a real (if harmless) call against the signing cluster on a timer; disable if that cluster's operator wants zero non-swap sign traffic, or during an incident where you don't want extra load on an already-struggling cluster.")
-	disableDepositWatcher := flag.Bool("disable-deposit-watcher", false,
+	disableDepositWatcher := flag.Bool("disable-deposit-watcher", envBool("BRIDGE_DISABLE_DEPOSIT_WATCHER", false),
 		"disable the background deposit watcher entirely. Swaps will then never advance state automatically — useful for tests + manual operation.")
 	signingInterval := flag.Duration("signing-interval", DefaultSigningInterval,
 		"poll cadence for the MPC signing driver (background loop that drives swaps from bridge_transfer_pending through MPC signing → broadcasting).")
-	disableSigningDriver := flag.Bool("disable-signing-driver", false,
+	disableSigningDriver := flag.Bool("disable-signing-driver", envBool("BRIDGE_DISABLE_SIGNING_DRIVER", false),
 		"disable the background MPC signing driver. Swaps in bridge_transfer_pending will then stall — useful when no MPC cluster is reachable.")
 	broadcastInterval := flag.Duration("broadcast-interval", DefaultBroadcastInterval,
 		"poll cadence for the broadcast driver (final stage: push signed raw destination txs onto the destination chain RPC, advance to completed).")
-	disableBroadcastDriver := flag.Bool("disable-broadcast-driver", false,
+	disableBroadcastDriver := flag.Bool("disable-broadcast-driver", envBool("BRIDGE_DISABLE_BROADCAST_DRIVER", false),
 		"disable the background broadcast driver. Swaps in broadcasting will then stall — useful when destination chains are unreachable.")
 	broadcastTimeout := flag.Duration("broadcast-timeout", broadcast.DefaultTimeout,
 		"per-request timeout for destination-chain RPC broadcasts (eth_sendRawTransaction etc.).")
@@ -157,7 +157,7 @@ func main() {
 		"poll cadence for the refund driver (background loop that sweeps a stuck deposit back to the original sender when destination broadcast can't land).")
 	refundAfter := flag.Duration("refund-after", DefaultRefundAfter,
 		"elapsed-since-last-error window before the refund driver auto-reverts a swap stuck at broadcasting with insufficient-funds errors. Default 90s — long enough for an operator to drip LUX to the release address via lux-faucet.sh.")
-	disableRefundDriver := flag.Bool("disable-refund-driver", false,
+	disableRefundDriver := flag.Bool("disable-refund-driver", envBool("BRIDGE_DISABLE_REFUND_DRIVER", false),
 		"disable the background refund driver entirely. Swaps stuck at broadcasting will then never auto-revert — useful when the source chain is unreachable or operators want manual control.")
 	releasePoolSize := flag.Int("release-pool-size", envOrInt("BRIDGE_RELEASE_POOL_SIZE", 10),
 		"size of the static MPC release-wallet pool. The signing driver rotates these wallets per swap so a single under-funded wallet doesn't block all subsequent swaps. Default 10. Set 0 to disable (deposit wallet doubles as release wallet — v1 semantics).")

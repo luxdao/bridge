@@ -326,11 +326,19 @@ Disable all background drivers without taking the API down:
 kubectl -n lux-bridge set env deployment/lux-bridge \
   BRIDGE_DISABLE_DEPOSIT_WATCHER=true \
   BRIDGE_DISABLE_SIGNING_DRIVER=true \
-  BRIDGE_DISABLE_BROADCAST_DRIVER=true
+  BRIDGE_DISABLE_BROADCAST_DRIVER=true \
+  BRIDGE_DISABLE_REFUND_DRIVER=true
 ```
 
-> Note: env-var names mirror the CLI flags. To reverse, drop the vars
-> with `kubectl set env … BRIDGE_DISABLE_…-`.
+To stop payouts only, set `BRIDGE_DISABLE_SIGNING_DRIVER=true` alone: deposits
+are still watched and nothing new is signed. Confirm with `/health`
+(`signing_driver: false`). To reverse, drop the vars with
+`kubectl set env … BRIDGE_DISABLE_…-`.
+
+> These four variables are read from v1.2.14. v1.2.13 and earlier ignore
+> them: there, add the flag to the container args instead, e.g.
+> `kubectl patch deployment/lux-bridge --type=json -p
+> '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--disable-signing-driver"}]'`.
 
 ### Drain before maintenance
 
