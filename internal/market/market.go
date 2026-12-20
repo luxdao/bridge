@@ -47,10 +47,12 @@ func ParseRoute(s string) (Route, error) {
 	for i, p := range parts {
 		p = strings.TrimSpace(p)
 		if i%2 == 0 {
-			if _, err := address(p); err != nil {
+			a, err := address(p)
+			if err != nil {
 				return Route{}, fmt.Errorf("market: route %q: %w", s, err)
 			}
-			r.Tokens = append(r.Tokens, strings.ToLower(p))
+			// One spelling per token: pool order is read by comparing them.
+			r.Tokens = append(r.Tokens, "0x"+hex.EncodeToString(a))
 			continue
 		}
 		fee, err := strconv.ParseUint(p, 10, 24)
@@ -192,10 +194,14 @@ func (m *Market) quote(ctx context.Context, r Route, in float64) (float64, error
 			path = append(path, byte(r.Fees[i]>>16), byte(r.Fees[i]>>8), byte(r.Fees[i]))
 		}
 	}
+	amount := units(in, dIn)
+	if amount.Sign() <= 0 || amount.BitLen() > 255 {
+		return 0, fmt.Errorf("market: amount %v is out of range", in)
+	}
 	// quoteExactInput(bytes path, uint256 amountIn)
 	data := []byte{0xcd, 0xca, 0x17, 0x53}
 	data = append(data, word(big.NewInt(64))...)
-	data = append(data, word(units(in, dIn))...)
+	data = append(data, word(amount)...)
 	data = append(data, word(big.NewInt(int64(len(path))))...)
 	data = append(data, path...)
 	data = append(data, make([]byte, (32-len(path)%32)%32)...)

@@ -262,6 +262,20 @@ func TestTrade_NoAverageNoPrice(t *testing.T) {
 	}
 }
 
+// An amount that does not fit the quoter's argument is refused, not sent.
+func TestTrade_AmountOutOfRange(t *testing.T) {
+	v, m := newVenue(t)
+	v.pays = rate(0.5, 1e9)
+	for _, amount := range []float64{1e80, 1e-30, 0, -1, math.Inf(1), math.NaN()} {
+		if got, err := m.Sell(context.Background(), "LUX", amount); err == nil {
+			t.Errorf("Sell(%v) = %v, want an error", amount, got)
+		}
+	}
+	if len(v.paths) != 0 {
+		t.Errorf("the quoter was asked %d times", len(v.paths))
+	}
+}
+
 func TestTrade_NoPoolNoPrice(t *testing.T) {
 	v, m := newVenue(t)
 	v.pays = rate(1, 1e9)
@@ -277,6 +291,12 @@ func TestParseRoute(t *testing.T) {
 	r, err := ParseRoute(" " + strings.ToUpper(lzoo[:2]) + lzoo[2:] + "/3000/" + wlux + " / 500 / " + lusd)
 	if err != nil || len(r.Tokens) != 3 || r.Fees[0] != 3000 || r.Fees[1] != 500 || r.Tokens[2] != lusd {
 		t.Fatalf("route = %+v, %v", r, err)
+	}
+	// Tokens have one spelling however they are written: pool order is read
+	// by comparing them, and a bare-hex address would invert the price.
+	bare, err := ParseRoute(strings.ToUpper(wlux[2:]) + "/3000/" + lusd)
+	if err != nil || bare.Tokens[0] != wlux || bare.Tokens[1] != lusd {
+		t.Errorf("bare-hex route = %+v, %v; want %s then %s", bare, err, wlux, lusd)
 	}
 	for _, bad := range []string{"", wlux, wlux + "/3000", wlux + "/x/" + lusd, "0x12/3000/" + lusd, wlux + "/99999999/" + lusd} {
 		if _, err := ParseRoute(bad); err == nil {
