@@ -12,16 +12,18 @@ import (
 	"lux.network/bridge/internal/pqbtc"
 )
 
-// btc_pq_address.go: BIP-360 P2QRH Bech32m witness v3 address derivation
-// (`bc1r...` / `tb1r...` / `bcrt1r...`) from post-quantum MPC custody keys
-// (Pulsar FIPS 204 ML-DSA-65 / ML-DSA-87 and Magnetar FIPS 205 SLH-DSA).
+// btc_pq_address.go: BIP-360 P2MR address derivation (`bc1z...` / `tb1z...` /
+// `bcrt1z...`) from post-quantum MPC custody keys (Pulsar FIPS 204 ML-DSA-65 /
+// ML-DSA-87 and Magnetar FIPS 205 SLH-DSA).
 //
-// Strictly isolated from btc_address.go (legacy external Bitcoin L1 P2WPKH).
-// Under strict-PQ profiles (LP-4970 / LP-4975 / HIP-0103), classical secp256k1
-// and hybrid X-Wing keys are explicitly rejected.
+// The addresses commit to PQ signature leaves, which a chain enforces only if
+// it has adopted them. Every derivation takes the chain's pqbtc.Rules and
+// fails with pqbtc.ErrNotEnforced otherwise, so no custody address is ever
+// issued for an output the chain would let anyone spend. btc_address.go
+// derives the P2WPKH addresses used on Bitcoin L1.
 
-// PQBTCSchemeForProtocol maps a canonical strict-PQ mchain Protocol to its
-// BIP-360 P2QRH signature scheme. Classical protocols (cggmp21, frost, bls,
+// PQBTCSchemeForProtocol maps a canonical strict-PQ mchain Protocol to its PQ
+// signature leaf scheme. Classical protocols (cggmp21, frost, bls,
 // doerner, default) are explicitly rejected.
 func PQBTCSchemeForProtocol(proto Protocol) (pqbtc.Scheme, error) {
 	switch proto {
@@ -32,15 +34,15 @@ func PQBTCSchemeForProtocol(proto Protocol) (pqbtc.Scheme, error) {
 	case ProtocolMagnetar:
 		return pqbtc.SchemeMagnetarSLHDSA192s, nil
 	default:
-		return pqbtc.SchemeUnspecified, fmt.Errorf("mchain: %w: protocol %q cannot derive BIP-360 P2QRH address",
+		return pqbtc.SchemeUnspecified, fmt.Errorf("mchain: %w: protocol %q cannot derive a P2MR address",
 			pqbtc.ErrForbiddenScheme, proto)
 	}
 }
 
-// DerivePQBTCAddress derives a canonical BIP-360 P2QRH Bech32m witness v3
-// address (`bc1r...` mainnet, `tb1r...` testnet/signet, `bcrt1r...` regtest)
-// from a hex-encoded Pulsar ML-DSA or Magnetar SLH-DSA public key.
-func DerivePQBTCAddress(scheme pqbtc.Scheme, pubKeyHex, networkInternalName string) (string, error) {
+// DerivePQBTCAddress derives the P2MR address (`bc1z...` mainnet, `tb1z...`
+// testnet/signet, `bcrt1z...` regtest) whose script tree is the single PQ
+// signature leaf of a hex-encoded Pulsar ML-DSA or Magnetar SLH-DSA key.
+func DerivePQBTCAddress(rules pqbtc.Rules, scheme pqbtc.Scheme, pubKeyHex, networkInternalName string) (string, error) {
 	if err := scheme.Validate(); err != nil {
 		return "", fmt.Errorf("mchain: %w", err)
 	}
@@ -52,29 +54,39 @@ func DerivePQBTCAddress(scheme pqbtc.Scheme, pubKeyHex, networkInternalName stri
 	if err != nil {
 		return "", fmt.Errorf("mchain: decode PQ pubkey hex: %w", err)
 	}
-	net := pqbtc.NetworkFromInternalName(networkInternalName)
-	addr, err := pqbtc.AddressFromPubKey(net, scheme, raw)
+	leaf, err := pqbtc.NewLeaf(scheme, raw)
 	if err != nil {
-		return "", fmt.Errorf("mchain: derive P2QRH address: %w", err)
+		return "", fmt.Errorf("mchain: derive P2MR address: %w", err)
+	}
+	tree, err := pqbtc.BuildMerkleTree(leaf)
+	if err != nil {
+		return "", fmt.Errorf("mchain: derive P2MR address: %w", err)
+	}
+	if err := rules.CheckTree(tree); err != nil {
+		return "", fmt.Errorf("mchain: derive P2MR address: %w", err)
+	}
+	addr, err := pqbtc.AddressFromTree(pqbtc.NetworkFromInternalName(networkInternalName), tree)
+	if err != nil {
+		return "", fmt.Errorf("mchain: derive P2MR address: %w", err)
 	}
 	return addr.Encode()
 }
 
 // DerivePQBTCAddressFromProtocol maps a strict-PQ mchain Protocol to its
-// BIP-360 P2QRH scheme and derives the matching Bech32m witness v3 address.
-func DerivePQBTCAddressFromProtocol(proto Protocol, pubKeyHex, networkInternalName string) (string, error) {
+// scheme and derives the matching P2MR address.
+func DerivePQBTCAddressFromProtocol(rules pqbtc.Rules, proto Protocol, pubKeyHex, networkInternalName string) (string, error) {
 	scheme, err := PQBTCSchemeForProtocol(proto)
 	if err != nil {
 		return "", err
 	}
-	return DerivePQBTCAddress(scheme, pubKeyHex, networkInternalName)
+	return DerivePQBTCAddress(rules, scheme, pubKeyHex, networkInternalName)
 }
 
-// DerivePQBTCRecoveryAddress derives a dual-leaf BIP-360 P2QRH address whose
-// Merkle tree commits to a primary Pulsar ML-DSA-65 (or 87) custody key AND a
-// hash-based Magnetar SLH-DSA cold-storage recovery key (ZERO classical
-// secp256k1 key-path spend).
+// DerivePQBTCRecoveryAddress derives a two-leaf P2MR address whose script
+// tree commits to a primary Pulsar ML-DSA custody key and a hash-based
+// Magnetar SLH-DSA cold-storage recovery key. P2MR has no key path.
 func DerivePQBTCRecoveryAddress(
+	rules pqbtc.Rules,
 	primaryScheme pqbtc.Scheme,
 	primaryPubKeyHex string,
 	recoveryScheme pqbtc.Scheme,
@@ -99,7 +111,10 @@ func DerivePQBTCRecoveryAddress(
 	}
 	tree, err := pqbtc.BuildMerkleTree(primaryLeaf, recoveryLeaf)
 	if err != nil {
-		return "", nil, fmt.Errorf("mchain: build P2QRH tree: %w", err)
+		return "", nil, fmt.Errorf("mchain: build P2MR tree: %w", err)
+	}
+	if err := rules.CheckTree(tree); err != nil {
+		return "", nil, fmt.Errorf("mchain: derive P2MR address: %w", err)
 	}
 	net := pqbtc.NetworkFromInternalName(networkInternalName)
 	addr, err := pqbtc.AddressFromTree(net, tree)

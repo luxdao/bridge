@@ -404,10 +404,11 @@ func TestQuote_BadAmount400(t *testing.T) {
 	}
 }
 
-func TestQuote_UnknownAssetBubblesChainError(t *testing.T) {
+func TestQuote_UnpricedAssetBubblesChainError(t *testing.T) {
+	// WETH is an asset on Sepolia; the chain's price table does not have it.
 	rig := newRig(t, nil, nil, nil)
 	status, body := fireRequest(t, rig.app, http.MethodGet,
-		"/v1/bridge/quote?source_network=ETHEREUM_SEPOLIA&source_token=ETH&destination_network=LUX_TESTNET&destination_token=UNOBTAINIUM&amount=1",
+		"/v1/bridge/quote?source_network=LUX_TESTNET&source_token=LUX&destination_network=ETHEREUM_SEPOLIA&destination_token=WETH&amount=1",
 		nil)
 	// Chain returns -32000; rpcErrToHTTP maps to 502 (B-Chain is a
 	// remote dependency from the daemon's perspective). Either 502 or
@@ -426,6 +427,8 @@ func TestQuote_NoBChainReturns503(t *testing.T) {
 	// Daemon refuses to quote when --bchain-url unset (no fallback
 	// price feed exists — that would be a centralization vector).
 	cfg, _ := LoadConfig("")
+	// An asset the operator lists and no price source knows.
+	cfg.Tokens = append(cfg.Tokens, Token{Network: "LUX_TESTNET", Asset: "UNOBTAINIUM"})
 	store := NewInMemoryStore()
 	api := NewAPI(cfg, "", nil, nil, nil, store)
 	app := zip.New(zip.Config{AppName: "lux-bridge-test", DisableStartupMessage: true})
@@ -574,6 +577,7 @@ func TestSwapsList_NewestFirst(t *testing.T) {
 			DestinationNetwork: "LUX_TESTNET",
 			DestinationAddress: "0xabc",
 			Amount:             float64(i + 1),
+			ReceiveAmount:      float64(i + 1),
 		})
 		time.Sleep(2 * time.Millisecond) // ensure distinct CreatedAt
 	}
@@ -1111,6 +1115,7 @@ func TestCanonicalV1Bridge_SwapsGetReturnsPersistedSwap(t *testing.T) {
 		DestinationNetwork: "LUX_TESTNET",
 		DestinationAddress: "0xdeadbeef",
 		Amount:             1,
+		ReceiveAmount:      1,
 	}
 	if err := rig.store.Create(nil, sw); err != nil {
 		t.Fatalf("seed: %v", err)

@@ -6,19 +6,86 @@ package pqbtc
 import (
 	"fmt"
 
+	"github.com/btcsuite/btcd/btcec/v2/schnorr"
 	"github.com/btcsuite/btcd/wire"
 )
 
-// P2QRHWitnessItemCount is the exact number of witness stack items required to
-// spend a BIP-360 P2QRH output:
+// Witness is a parsed P2MR script-path witness (BIP-360 §Script Validation):
 //
-//	witness[0]: PQ signature bytes (optionally suffixed with 1-byte non-default SigHashType)
-//	witness[1]: PQ public key bytes (exact FIPS 204 / FIPS 205 length)
-//	witness[2]: 2-byte P2QRH leaf descriptor [0xC4, scheme_id]
-//	witness[3]: P2QRH control block [0xC4, sibling_0(32B)...] (ZERO classical internal pubkey)
-const P2QRHWitnessItemCount = 4
+//	<stack elements...> <script> <control block> [annex]
+type Witness struct {
+	Stack        [][]byte // initial script stack
+	Script       []byte
+	ControlBlock []byte
+	Annex        []byte // nil when absent; includes the 0x50 tag
+}
 
-// BuildWitness constructs a canonical 4-item BIP-360 P2QRH witness stack.
+// ParseWitness splits a witness into its P2MR parts.
+func ParseWitness(w wire.TxWitness) (*Witness, error) {
+	if len(w) < 2 {
+		return nil, fmt.Errorf("%w: %d elements, need a script and a control block", ErrInvalidWitnessStack, len(w))
+	}
+	last := w[len(w)-1]
+	isAnnex := len(last) > 0 && last[0] == AnnexTag
+	if len(w) == 2 && isAnnex {
+		return nil, fmt.Errorf("%w: annex leaves fewer than two elements", ErrInvalidWitnessStack)
+	}
+	out := &Witness{}
+	if isAnnex {
+		out.Annex = last
+		w = w[:len(w)-1]
+	}
+	out.Script = w[len(w)-2]
+	out.ControlBlock = w[len(w)-1]
+	out.Stack = w[:len(w)-2]
+	return out, nil
+}
+
+// NewChecksigLeaf returns the tapscript leaf `<32-byte x-only key> OP_CHECKSIG`,
+// the single-key P2MR spend condition (BIP-360 §Transaction Size and Fees).
+// It is signed with BIP-340 Schnorr.
+func NewChecksigLeaf(xOnlyKey []byte) (Leaf, error) {
+	if _, err := schnorr.ParsePubKey(xOnlyKey); err != nil {
+		return Leaf{}, fmt.Errorf("%w: x-only key: %v", ErrInvalidPublicKey, err)
+	}
+	script := make([]byte, 0, 34)
+	script = append(script, 0x20)
+	script = append(script, xOnlyKey...)
+	script = append(script, 0xac)
+	return Leaf{Version: TapscriptLeafVersion, Script: script}, nil
+}
+
+// ChecksigKey returns the x-only key of a `<key> OP_CHECKSIG` tapscript leaf.
+func (l Leaf) ChecksigKey() ([]byte, bool) {
+	if l.Version != TapscriptLeafVersion || len(l.Script) != 34 || l.Script[0] != 0x20 || l.Script[33] != 0xac {
+		return nil, false
+	}
+	return append([]byte(nil), l.Script[1:33]...), true
+}
+
+// splitSig separates a signature from its optional trailing hash type byte.
+// As in BIP-341, an explicit 0x00 is invalid: SIGHASH_DEFAULT has no byte.
+func splitSig(item []byte, sigLen int) ([]byte, SigHashType, error) {
+	switch len(item) {
+	case sigLen:
+		return item, SigHashDefault, nil
+	case sigLen + 1:
+		ht := SigHashType(item[sigLen])
+		if ht == SigHashDefault {
+			return nil, 0, fmt.Errorf("%w: explicit 0x00 hash type byte", ErrInvalidSighashType)
+		}
+		if err := ht.Validate(); err != nil {
+			return nil, 0, err
+		}
+		return item[:sigLen], ht, nil
+	}
+	return nil, 0, fmt.Errorf("%w: expected %d or %d bytes, got %d",
+		ErrInvalidSignatureLength, sigLen, sigLen+1, len(item))
+}
+
+// BuildWitness assembles the witness that spends a signature leaf:
+//
+//	<signature [|| hash_type]> <leaf script> <control block>
 func BuildWitness(sigBytes []byte, leaf Leaf, controlBlock []byte, hashType SigHashType) (wire.TxWitness, error) {
 	if err := leaf.Validate(); err != nil {
 		return nil, err
@@ -26,42 +93,34 @@ func BuildWitness(sigBytes []byte, leaf Leaf, controlBlock []byte, hashType SigH
 	if err := hashType.ValidateStrictPQ(); err != nil {
 		return nil, err
 	}
-	if len(sigBytes) != leaf.Scheme.SignatureSize() {
-		return nil, fmt.Errorf("%w: scheme %s expects %d bytes, got %d",
-			ErrInvalidSignatureLength, leaf.Scheme, leaf.Scheme.SignatureSize(), len(sigBytes))
+	sigLen := schnorr.SignatureSize
+	if _, ok := leaf.ChecksigKey(); !ok {
+		scheme, _, err := leaf.PQ()
+		if err != nil {
+			return nil, err
+		}
+		sigLen = scheme.SignatureSize()
 	}
-	if len(controlBlock) < 1 || controlBlock[0] != P2QRHLeafVersion || (len(controlBlock)-1)%32 != 0 {
+	if len(sigBytes) != sigLen {
+		return nil, fmt.Errorf("%w: expected %d bytes, got %d", ErrInvalidSignatureLength, sigLen, len(sigBytes))
+	}
+	if len(controlBlock) < 1 || (len(controlBlock)-1)%32 != 0 || controlBlock[0] != leaf.ControlByte() {
 		return nil, fmt.Errorf("%w: malformed control block (len=%d)", ErrInvalidControlBlock, len(controlBlock))
 	}
-	desc, err := leaf.Descriptor()
-	if err != nil {
-		return nil, err
+	sigItem := append([]byte(nil), sigBytes...)
+	if hashType != SigHashDefault {
+		sigItem = append(sigItem, byte(hashType))
 	}
-
-	var sigItem []byte
-	if hashType == SigHashDefault {
-		sigItem = make([]byte, len(sigBytes))
-		copy(sigItem, sigBytes)
-	} else {
-		sigItem = make([]byte, len(sigBytes)+1)
-		copy(sigItem, sigBytes)
-		sigItem[len(sigBytes)] = byte(hashType)
-	}
-
-	pkItem := make([]byte, len(leaf.PubKey))
-	copy(pkItem, leaf.PubKey)
-	cbItem := make([]byte, len(controlBlock))
-	copy(cbItem, controlBlock)
-
-	return wire.TxWitness{sigItem, pkItem, desc, cbItem}, nil
+	return wire.TxWitness{
+		sigItem,
+		append([]byte(nil), leaf.Script...),
+		append([]byte(nil), controlBlock...),
+	}, nil
 }
 
-// SignInput computes the deterministic BIP-360 PQ sighash for tx.TxIn[inputIdx],
-// signs it with signer (Pulsar ML-DSA or Magnetar SLH-DSA), verifies that the
-// leaf + controlBlock match prevOuts[inputIdx].ScriptPubKey, and attaches the
-// resulting 4-item P2QRH witness stack to tx.TxIn[inputIdx].Witness.
-//
-// Pass controlBlock == nil for single-leaf P2QRH commitments.
+// SignInput signs tx.TxIn[inputIdx] through the PQ signature leaf of signer
+// and attaches the witness. controlBlock must commit that leaf into
+// prevOuts[inputIdx]; pass nil when the leaf is the whole tree.
 func SignInput(
 	tx *wire.MsgTx,
 	inputIdx int,
@@ -74,29 +133,31 @@ func SignInput(
 	if signer == nil {
 		return fmt.Errorf("%w: nil signer", ErrInvalidSignature)
 	}
+	if err := hashType.ValidateStrictPQ(); err != nil {
+		return err
+	}
 	leaf, err := NewLeaf(signer.Scheme(), signer.PublicKey())
 	if err != nil {
 		return err
 	}
 	if controlBlock == nil {
-		controlBlock = SingleLeafControlBlock()
+		controlBlock = SingleLeafControlBlock(leaf)
 	}
 	if tx == nil || inputIdx < 0 || inputIdx >= len(tx.TxIn) || len(prevOuts) != len(tx.TxIn) {
 		return fmt.Errorf("%w: invalid tx or input index %d", ErrInvalidTx, inputIdx)
 	}
-	expectedProg, err := ParseP2QRHScriptPubKey(prevOuts[inputIdx].ScriptPubKey)
+	program, err := ParseP2MRScriptPubKey(prevOuts[inputIdx].ScriptPubKey)
 	if err != nil {
 		return fmt.Errorf("input %d prevout: %w", inputIdx, err)
+	}
+	if err := VerifyControlBlock(leaf, controlBlock, program); err != nil {
+		return fmt.Errorf("input %d commitment: %w", inputIdx, err)
 	}
 	leafHash, err := leaf.Hash()
 	if err != nil {
 		return err
 	}
-	if err := VerifyControlBlock(leafHash, controlBlock, expectedProg); err != nil {
-		return fmt.Errorf("input %d commitment: %w", inputIdx, err)
-	}
-
-	sighash, err := CalcPQSigHash(tx, inputIdx, prevOuts, leafHash, hashType)
+	sighash, err := SigHash(tx, inputIdx, prevOuts, leafHash, hashType, nil)
 	if err != nil {
 		return err
 	}
@@ -108,121 +169,116 @@ func SignInput(
 	if err != nil {
 		return err
 	}
-	// BIP-360 P2QRH spends carry empty ScriptSig (native SegWit v3).
+	// Native SegWit: the scriptSig is empty.
 	tx.TxIn[inputIdx].SignatureScript = nil
 	tx.TxIn[inputIdx].Witness = wit
 	return nil
 }
 
-// VerifyInputWitness fully verifies a BIP-360 P2QRH witness stack on
-// tx.TxIn[inputIdx] against prevOuts[inputIdx]:
-//  1. Enforces prevout ScriptPubKey is strict BIP-360 P2QRH (OP_3 OP_DATA_32 <32B>);
-//     explicitly rejects P2TR key-path, P2WPKH, P2WSH, P2PKH, P2SH.
-//  2. Enforces empty ScriptSig and 4-item P2QRH witness stack; explicitly
-//     rejects 1-item Taproot/Schnorr key-path witness stacks!
-//  3. Parses leaf descriptor (0xC4, strict-PQ scheme) and reconstructs leaf hash.
-//  4. Verifies Merkle control block proof against the 32-byte witness program.
-//  5. Recomputes deterministic BIP-360 PQ sighash over all inputs/outputs/amounts.
-//  6. Verifies the FIPS 204 (Pulsar ML-DSA) or FIPS 205 (Magnetar SLH-DSA)
-//     signature bound to the network domain context.
-func VerifyInputWitness(tx *wire.MsgTx, inputIdx int, prevOuts []PrevOutput, net Network) error {
+// Spend is a verified P2MR script-path spend.
+type Spend struct {
+	Leaf     Leaf
+	HashType SigHashType
+}
+
+// VerifyInput verifies the P2MR script-path spend on tx.TxIn[inputIdx]:
+// witness structure, control block, Merkle commitment to the witness
+// program, and the leaf's signature over the BIP-342 message.
+//
+// It evaluates the two leaf forms this package signs: `<key> OP_CHECKSIG`
+// tapscript leaves (BIP-340) and PQ signature leaves. Any other script is
+// refused, including the leaf versions consensus would treat as success,
+// because a spend nobody had to sign proves nothing about custody.
+func VerifyInput(tx *wire.MsgTx, inputIdx int, prevOuts []PrevOutput, net Network) (Spend, error) {
 	if tx == nil {
-		return fmt.Errorf("%w: nil transaction", ErrInvalidTx)
+		return Spend{}, fmt.Errorf("%w: nil transaction", ErrInvalidTx)
 	}
 	if len(prevOuts) != len(tx.TxIn) {
-		return fmt.Errorf("%w: prevOuts count %d != inputs count %d",
+		return Spend{}, fmt.Errorf("%w: prevOuts count %d != inputs count %d",
 			ErrInvalidTx, len(prevOuts), len(tx.TxIn))
 	}
 	if inputIdx < 0 || inputIdx >= len(tx.TxIn) {
-		return fmt.Errorf("%w: input index %d out of range", ErrInvalidTx, inputIdx)
+		return Spend{}, fmt.Errorf("%w: input index %d out of range", ErrInvalidTx, inputIdx)
 	}
-
-	expectedProg, err := ParseP2QRHScriptPubKey(prevOuts[inputIdx].ScriptPubKey)
+	program, err := ParseP2MRScriptPubKey(prevOuts[inputIdx].ScriptPubKey)
 	if err != nil {
-		return fmt.Errorf("input %d prevout: %w", inputIdx, err)
+		return Spend{}, fmt.Errorf("input %d prevout: %w", inputIdx, err)
 	}
 	in := tx.TxIn[inputIdx]
 	if len(in.SignatureScript) != 0 {
-		return fmt.Errorf("%w: native SegWit v3 P2QRH input %d must have empty scriptSig",
+		return Spend{}, fmt.Errorf("%w: native SegWit input %d must have empty scriptSig",
 			ErrInvalidWitnessStack, inputIdx)
 	}
-
-	wit := in.Witness
-	// Explicitly catch classical Taproot key-path spend attempt (1-item 64/65B Schnorr sig).
-	if len(wit) == 1 && (len(wit[0]) == 64 || len(wit[0]) == 65) {
-		return fmt.Errorf("%w: 1-item %d-byte Schnorr key-path witness rejected on input %d",
-			ErrClassicalKeyPathForbidden, len(wit[0]), inputIdx)
+	// A lone Schnorr signature is a Taproot key-path witness. P2MR has no
+	// key path; name the mistake.
+	if len(in.Witness) == 1 && (len(in.Witness[0]) == 64 || len(in.Witness[0]) == 65) {
+		return Spend{}, fmt.Errorf("%w: 1-item %d-byte Schnorr key-path witness on input %d",
+			ErrClassicalKeyPathForbidden, len(in.Witness[0]), inputIdx)
 	}
-	// Explicitly catch classical P2WPKH witness (2 items: DER ECDSA sig + 33B secp256k1 pubkey).
-	if len(wit) == 2 && len(wit[1]) == 33 {
-		return fmt.Errorf("%w: 2-item secp256k1 P2WPKH witness rejected on input %d",
-			ErrClassicalScriptRejected, inputIdx)
-	}
-	if len(wit) != P2QRHWitnessItemCount {
-		return fmt.Errorf("%w: input %d expected %d witness items, got %d",
-			ErrInvalidWitnessStack, inputIdx, P2QRHWitnessItemCount, len(wit))
-	}
-
-	sigItem := wit[0]
-	pubKey := wit[1]
-	leafDesc := wit[2]
-	controlBlock := wit[3]
-
-	leafVer, scheme, err := ParseLeafDescriptor(leafDesc)
+	wit, err := ParseWitness(in.Witness)
 	if err != nil {
-		return fmt.Errorf("input %d leaf descriptor: %w", inputIdx, err)
+		return Spend{}, fmt.Errorf("input %d: %w", inputIdx, err)
 	}
-	leaf, err := NewLeaf(scheme, pubKey)
+	leaf, leafHash, err := VerifyScriptPath(program, wit.Script, wit.ControlBlock)
 	if err != nil {
-		return fmt.Errorf("input %d leaf pubkey: %w", inputIdx, err)
+		return Spend{}, fmt.Errorf("input %d control block: %w", inputIdx, err)
 	}
-	leaf.Version = leafVer
+	if len(wit.Stack) != 1 {
+		return Spend{}, fmt.Errorf("%w: input %d signature leaf takes exactly one stack element, got %d",
+			ErrInvalidWitnessStack, inputIdx, len(wit.Stack))
+	}
 
-	// Decode signature + optional explicit SigHashType suffix.
-	expectedSigLen := scheme.SignatureSize()
-	var sigBytes []byte
-	var hashType SigHashType
-	switch len(sigItem) {
-	case expectedSigLen:
-		sigBytes = sigItem
-		hashType = SigHashDefault
-	case expectedSigLen + 1:
-		sigBytes = sigItem[:expectedSigLen]
-		hashType = SigHashType(sigItem[expectedSigLen])
-		// Per BIP-341 convention, SigHashDefault (0x00) MUST NOT be appended explicitly.
-		if hashType == SigHashDefault {
-			return fmt.Errorf("%w: redundant trailing 0x00 sighash byte on input %d",
-				ErrInvalidSighashType, inputIdx)
+	if key, ok := leaf.ChecksigKey(); ok {
+		sigBytes, hashType, err := splitSig(wit.Stack[0], schnorr.SignatureSize)
+		if err != nil {
+			return Spend{}, fmt.Errorf("input %d: %w", inputIdx, err)
 		}
-		if err := hashType.ValidateStrictPQ(); err != nil {
-			return fmt.Errorf("input %d: %w", inputIdx, err)
+		sighash, err := SigHash(tx, inputIdx, prevOuts, leafHash, hashType, wit.Annex)
+		if err != nil {
+			return Spend{}, fmt.Errorf("input %d sighash: %w", inputIdx, err)
 		}
-	default:
-		return fmt.Errorf("%w: input %d scheme %s expects %d or %d sig bytes, got %d",
-			ErrInvalidSignatureLength, inputIdx, scheme, expectedSigLen, expectedSigLen+1, len(sigItem))
+		pub, err := schnorr.ParsePubKey(key)
+		if err != nil {
+			return Spend{}, fmt.Errorf("%w: input %d x-only key: %v", ErrInvalidPublicKey, inputIdx, err)
+		}
+		sig, err := schnorr.ParseSignature(sigBytes)
+		if err != nil || !sig.Verify(sighash[:], pub) {
+			return Spend{}, fmt.Errorf("%w: input %d BIP-340", ErrInvalidSignature, inputIdx)
+		}
+		return Spend{Leaf: leaf, HashType: hashType}, nil
 	}
 
-	leafHash, err := leaf.Hash()
-	if err != nil {
-		return err
+	if leaf.Version != PQLeafVersion {
+		return Spend{}, fmt.Errorf("%w: input %d leaf version 0x%02x script is not a signature leaf",
+			ErrInvalidLeaf, inputIdx, leaf.Version)
 	}
-	if err := VerifyControlBlock(leafHash, controlBlock, expectedProg); err != nil {
-		return fmt.Errorf("input %d control block: %w", inputIdx, err)
-	}
-
-	sighash, err := CalcPQSigHash(tx, inputIdx, prevOuts, leafHash, hashType)
+	scheme, pubKey, err := leaf.PQ()
 	if err != nil {
-		return fmt.Errorf("input %d sighash: %w", inputIdx, err)
+		return Spend{}, fmt.Errorf("input %d leaf: %w", inputIdx, err)
+	}
+	sigBytes, hashType, err := splitSig(wit.Stack[0], scheme.SignatureSize())
+	if err != nil {
+		return Spend{}, fmt.Errorf("input %d: %w", inputIdx, err)
+	}
+	sighash, err := SigHash(tx, inputIdx, prevOuts, leafHash, hashType, wit.Annex)
+	if err != nil {
+		return Spend{}, fmt.Errorf("input %d sighash: %w", inputIdx, err)
 	}
 	if err := VerifySignature(scheme, pubKey, sighash, net, sigBytes); err != nil {
-		return fmt.Errorf("input %d signature: %w", inputIdx, err)
+		return Spend{}, fmt.Errorf("input %d signature: %w", inputIdx, err)
 	}
-	return nil
+	return Spend{Leaf: leaf, HashType: hashType}, nil
 }
 
-// VerifyStrictPQTx verifies every input witness AND asserts that every output
-// ScriptPubKey is a strict BIP-360 P2QRH script (and value conservation holds:
-// sum(prevOuts) >= sum(outputs)).
+// maxMoney is the Bitcoin supply cap in satoshis (consensus MAX_MONEY). No
+// value or sum of values in a valid transaction exceeds it, which also keeps
+// the totals below far from int64 overflow.
+const maxMoney int64 = 21_000_000 * 100_000_000
+
+// VerifyStrictPQTx verifies a strict-PQ custody transaction: every input is
+// spent through a PQ signature leaf with a hash type that commits to the
+// whole transaction and no annex, every output is P2MR, and outputs do not
+// exceed inputs.
 func VerifyStrictPQTx(tx *wire.MsgTx, prevOuts []PrevOutput, net Network) error {
 	if tx == nil {
 		return fmt.Errorf("%w: nil transaction", ErrInvalidTx)
@@ -237,27 +293,41 @@ func VerifyStrictPQTx(tx *wire.MsgTx, prevOuts []PrevOutput, net Network) error 
 
 	var totalIn, totalOut int64
 	for i, po := range prevOuts {
-		if po.Value < 0 {
-			return fmt.Errorf("%w: negative input value at %d", ErrInvalidTx, i)
+		if po.Value < 0 || po.Value > maxMoney {
+			return fmt.Errorf("%w: input value out of range at %d", ErrInvalidTx, i)
 		}
-		totalIn += po.Value
+		if totalIn += po.Value; totalIn > maxMoney {
+			return fmt.Errorf("%w: input total out of range", ErrInvalidTx)
+		}
 	}
 	for i, out := range tx.TxOut {
-		if out.Value < 0 {
-			return fmt.Errorf("%w: negative output value at %d", ErrInvalidTx, i)
+		if out.Value < 0 || out.Value > maxMoney {
+			return fmt.Errorf("%w: output value out of range at %d", ErrInvalidTx, i)
 		}
-		if _, err := ParseP2QRHScriptPubKey(out.PkScript); err != nil {
+		if _, err := ParseP2MRScriptPubKey(out.PkScript); err != nil {
 			return fmt.Errorf("output %d: %w", i, err)
 		}
-		totalOut += out.Value
+		if totalOut += out.Value; totalOut > maxMoney {
+			return fmt.Errorf("%w: output total out of range", ErrInvalidTx)
+		}
 	}
 	if totalOut > totalIn {
 		return fmt.Errorf("%w: outputs (%d sat) exceed inputs (%d sat)", ErrInvalidTx, totalOut, totalIn)
 	}
 
 	for i := range tx.TxIn {
-		if err := VerifyInputWitness(tx, i, prevOuts, net); err != nil {
+		spend, err := VerifyInput(tx, i, prevOuts, net)
+		if err != nil {
 			return err
+		}
+		if spend.Leaf.Version != PQLeafVersion {
+			return fmt.Errorf("%w: input %d spent through a classical leaf", ErrClassicalScriptRejected, i)
+		}
+		if err := spend.HashType.ValidateStrictPQ(); err != nil {
+			return fmt.Errorf("input %d: %w", i, err)
+		}
+		if n := len(tx.TxIn[i].Witness); n != 3 {
+			return fmt.Errorf("%w: input %d carries an annex", ErrInvalidWitnessStack, i)
 		}
 	}
 	return nil

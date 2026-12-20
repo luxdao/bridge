@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
@@ -119,7 +120,8 @@ func TestSigning_SOL_BuildsSignsAndFinalizes(t *testing.T) {
 	// Build a SOL swap pre-positioned at bridge_transfer_pending.
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             0.001, // 1_000_000 lamports
+		Amount:             0.05, // 1_000_000 lamports
+		ReceiveAmount:      0.001,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "SOLANA_DEVNET",
@@ -170,6 +172,16 @@ func TestSigning_SOL_BuildsSignsAndFinalizes(t *testing.T) {
 	if got.DestRawTx == "" {
 		t.Errorf("DestRawTx is empty")
 	}
+	// The transfer carries the quoted 0.001 SOL (1,000,000 lamports), not
+	// the deposited number: System Transfer is instruction 2 followed by
+	// the lamports, both little-endian.
+	rawTx, derr := base64.StdEncoding.DecodeString(got.DestRawTx)
+	if derr != nil {
+		rawTx, derr = hex.DecodeString(strings.TrimPrefix(got.DestRawTx, "0x"))
+	}
+	if derr != nil || !bytes.Contains(rawTx, []byte{2, 0, 0, 0, 0x40, 0x42, 0x0f, 0, 0, 0, 0, 0}) {
+		t.Errorf("transfer does not carry 1,000,000 lamports (decode err %v): %s", derr, got.DestRawTx)
+	}
 	if got.Signature == "" {
 		t.Errorf("Signature is empty")
 	}
@@ -206,7 +218,8 @@ func TestSigning_SOL_WithoutAssemblerRollsBack(t *testing.T) {
 	store := NewInMemoryStore()
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             0.001,
+		Amount:             0.05,
+		ReceiveAmount:      0.001,
 		DestinationNetwork: "SOLANA_DEVNET",
 		DestinationAsset:   "SOL",
 		DestinationAddress: solTestRecipient,
@@ -235,7 +248,8 @@ func TestSigning_SOL_MalformedSignatureRollsBack(t *testing.T) {
 	store := NewInMemoryStore()
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             0.001,
+		Amount:             0.05,
+		ReceiveAmount:      0.001,
 		DestinationNetwork: "SOLANA_DEVNET",
 		DestinationAsset:   "SOL",
 		DestinationAddress: solTestRecipient,
@@ -271,7 +285,8 @@ func TestSigning_SOL_GasPrecheckShortCircuits(t *testing.T) {
 	store := NewInMemoryStore()
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             0.001, // 1_000_000 lamports
+		Amount:             0.05, // 1_000_000 lamports
+		ReceiveAmount:      0.001,
 		DestinationNetwork: "SOLANA_DEVNET",
 		DestinationAsset:   "SOL",
 		DestinationAddress: solTestRecipient,

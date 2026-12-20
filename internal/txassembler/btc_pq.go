@@ -16,21 +16,21 @@ import (
 	"lux.network/bridge/internal/pqbtc"
 )
 
-// btc_pq.go: Strict post-quantum BIP-360 P2QRH Bitcoin transaction assembler.
+// btc_pq.go: assembler for strict-PQ Bitcoin transactions over BIP-360 P2MR.
 //
-// Scope & boundary:
-//   - Used immediately for Lux/Hanzo/Zoo native 100% PQ-BTC (qBTC / LBTC / ZBTC)
-//     custody and BIP-360-activated Bitcoin networks.
-//   - Strictly isolated from btc.go (classical P2WPKH release flow for legacy
-//     external Bitcoin mainnet UTXOs prior to Bitcoin L1 BIP-360 activation).
-//   - Every input MUST spend a strict BIP-360 P2QRH (`OP_3 OP_DATA_32 <32B>`)
-//     UTXO and every output MUST pay a strict BIP-360 P2QRH (`bc1r...` /
-//     `tb1r...` / `bcrt1r...`) address.
+// Scope:
+//   - Every input spends a P2MR output (`OP_2 OP_PUSHBYTES_32 <root>`) through
+//     a PQ signature leaf, and every output pays a P2MR address (`bc1z...` /
+//     `tb1z...` / `bcrt1z...`).
+//   - PreSign refuses unless spec.Rules marks both P2MR and PQ signature
+//     leaves as consensus-enforced. Bitcoin mainnet enforces neither, so this
+//     assembler serves Lux/Hanzo/Zoo PQ-BTC networks; btc.go is the release
+//     path for Bitcoin L1.
 //   - Finalize attaches Pulsar ML-DSA-65/87 or Magnetar SLH-DSA witnesses and
-//     runs full pqbtc.VerifyStrictPQTx before returning raw wire bytes + txid.
+//     runs pqbtc.VerifyStrictPQTx before returning raw wire bytes and txid.
 
 const (
-	// pqBTCDustLimitSat is the conservative dust floor for P2QRH outputs.
+	// pqBTCDustLimitSat is the conservative dust floor for P2MR outputs.
 	pqBTCDustLimitSat int64 = 546
 
 	// pqBTCDefaultFeeRateSatPerVB is the fallback feerate when no fee estimator
@@ -38,7 +38,7 @@ const (
 	pqBTCDefaultFeeRateSatPerVB int64 = 10
 )
 
-// PQBTCUTXO represents one unspent BIP-360 P2QRH output available for spending.
+// PQBTCUTXO represents one unspent P2MR output available for spending.
 type PQBTCUTXO struct {
 	TxID     string
 	Vout     uint32
@@ -49,18 +49,19 @@ type PQBTCUTXO struct {
 // PQBTCReleaseSpec describes a strict-PQ Bitcoin release transaction.
 type PQBTCReleaseSpec struct {
 	Network        pqbtc.Network
-	FromAddress    string // Must be BIP-360 P2QRH (`bc1r...`/`tb1r...`/`bcrt1r...`)
-	ToAddress      string // Must be BIP-360 P2QRH (`bc1r...`/`tb1r...`/`bcrt1r...`)
+	Rules          pqbtc.Rules // what the chain enforces; the zero value refuses every release
+	FromAddress    string      // P2MR (`bc1z...`/`tb1z...`/`bcrt1z...`)
+	ToAddress      string      // P2MR (`bc1z...`/`tb1z...`/`bcrt1z...`)
 	ValueSat       int64
 	Scheme         pqbtc.Scheme
 	FromPubKey     []byte // Exact FIPS 204 (Pulsar) or FIPS 205 (Magnetar) pubkey
-	ControlBlock   []byte // Optional Merkle control block; defaults to single-leaf [0xC4]
+	ControlBlock   []byte // Optional Merkle control block; defaults to the single-leaf block
 	UTXOs          []PQBTCUTXO
 	FeeRateSatPerV int64 // Optional; defaults to pqBTCDefaultFeeRateSatPerVB
 	HashType       pqbtc.SigHashType
 }
 
-// UnsignedPQBTCTx holds the unsigned wire transaction and per-input BIP-360 PQ
+// UnsignedPQBTCTx holds the unsigned wire transaction and per-input BIP-342
 // sighashes ready for threshold Pulsar (ML-DSA-65/87) or Magnetar (SLH-DSA)
 // signing.
 type UnsignedPQBTCTx struct {
@@ -76,8 +77,8 @@ type UnsignedPQBTCTx struct {
 	ChangeSat       int64
 }
 
-// PQBTCAssembler builds, pre-signs, and finalizes strict-PQ BIP-360 P2QRH
-// Bitcoin transactions.
+// PQBTCAssembler builds, pre-signs, and finalizes strict-PQ P2MR Bitcoin
+// transactions.
 type PQBTCAssembler struct{}
 
 // NewPQBTCAssembler returns a stateless, concurrency-safe PQBTCAssembler.
@@ -85,11 +86,11 @@ func NewPQBTCAssembler() *PQBTCAssembler {
 	return &PQBTCAssembler{}
 }
 
-// PreSign validates all inputs/outputs as strict BIP-360 P2QRH (rejecting any
-// classical P2TR/P2WPKH/P2PKH addresses or scripts), selects UTXOs, computes
-// witness-discounted virtual-byte fees sized for the PQ signature scheme, and
-// returns the unsigned transaction plus deterministic per-input BIP-360 PQ
-// sighashes.
+// PreSign validates all inputs and outputs as P2MR (rejecting classical
+// P2TR/P2WPKH/P2PKH addresses and scripts), requires spec.Rules to enforce
+// P2MR and PQ signature leaves, selects UTXOs, computes witness-discounted
+// fees sized for the PQ signature scheme, and returns the unsigned
+// transaction plus one BIP-342 sighash per input.
 func (a *PQBTCAssembler) PreSign(_ context.Context, spec PQBTCReleaseSpec) (*UnsignedPQBTCTx, [][32]byte, error) {
 	if _, err := spec.Network.HRP(); err != nil {
 		return nil, nil, err
@@ -106,19 +107,28 @@ func (a *PQBTCAssembler) PreSign(_ context.Context, spec PQBTCReleaseSpec) (*Uns
 	if err != nil {
 		return nil, nil, fmt.Errorf("pqbtc assembler: to address: %w", err)
 	}
+	if err := spec.Rules.CheckSpend(fromAddr.ScriptPubKey()); err != nil {
+		return nil, nil, fmt.Errorf("pqbtc assembler: from address: %w", err)
+	}
+	if !spec.Rules.PQLeaf {
+		return nil, nil, fmt.Errorf("pqbtc assembler: %w: PQ signature leaves", pqbtc.ErrNotEnforced)
+	}
+	if err := spec.Rules.CheckDestination(toAddr.ScriptPubKey()); err != nil {
+		return nil, nil, fmt.Errorf("pqbtc assembler: to address: %w", err)
+	}
 	leaf, err := pqbtc.NewLeaf(spec.Scheme, spec.FromPubKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("pqbtc assembler: signing leaf: %w", err)
 	}
 	cb := spec.ControlBlock
 	if len(cb) == 0 {
-		cb = pqbtc.SingleLeafControlBlock()
+		cb = pqbtc.SingleLeafControlBlock(leaf)
 	}
 	leafHash, err := leaf.Hash()
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := pqbtc.VerifyControlBlock(leafHash, cb, fromAddr.Program); err != nil {
+	if err := pqbtc.VerifyControlBlock(leaf, cb, fromAddr.Program); err != nil {
 		return nil, nil, fmt.Errorf("pqbtc assembler: from pubkey/control block does not match from address: %w", err)
 	}
 	hashType := spec.HashType
@@ -137,7 +147,7 @@ func (a *PQBTCAssembler) PreSign(_ context.Context, spec PQBTCReleaseSpec) (*Uns
 	fromScript := fromAddr.ScriptPubKey()
 	toScript := toAddr.ScriptPubKey()
 
-	// Validate every candidate UTXO is strict P2QRH and sort largest-first.
+	// Validate every candidate UTXO is P2MR and sort largest-first.
 	candidates := make([]PQBTCUTXO, 0, len(spec.UTXOs))
 	for i, u := range spec.UTXOs {
 		if u.Value <= 0 {
@@ -147,7 +157,7 @@ func (a *PQBTCAssembler) PreSign(_ context.Context, spec PQBTCReleaseSpec) (*Uns
 		if len(pkScript) == 0 {
 			pkScript = fromScript
 		}
-		if _, err := pqbtc.ParseP2QRHScriptPubKey(pkScript); err != nil {
+		if _, err := pqbtc.ParseP2MRScriptPubKey(pkScript); err != nil {
 			return nil, nil, fmt.Errorf("pqbtc assembler: utxo[%d]: %w", i, err)
 		}
 		if !bytes.Equal(pkScript, fromScript) {
@@ -158,17 +168,18 @@ func (a *PQBTCAssembler) PreSign(_ context.Context, spec PQBTCReleaseSpec) (*Uns
 		candidates = append(candidates, uCopy)
 	}
 	if len(candidates) == 0 {
-		return nil, nil, errors.New("pqbtc assembler: no spendable positive P2QRH UTXOs")
+		return nil, nil, errors.New("pqbtc assembler: no spendable positive P2MR UTXOs")
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		return candidates[i].Value > candidates[j].Value
 	})
 
 	// Estimate per-input witness weight (SegWit 1/4 witness discount: 1 vB per 4 witness bytes).
-	// Base input = 41 bytes (164 WU). Witness = sig + pk + 2B leafDesc + controlBlock + varints.
-	witnessBytesPerInput := spec.Scheme.SignatureSize() + 1 + spec.Scheme.PublicKeySize() + 2 + len(cb) + 16
+	// Base input = 41 bytes (164 WU). Witness = sig (+ hash type) + leaf script
+	// (scheme id + pubkey) + control block + length prefixes.
+	witnessBytesPerInput := spec.Scheme.SignatureSize() + 1 + 1 + spec.Scheme.PublicKeySize() + len(cb) + 16
 	vbytesPerInput := int64(41 + (witnessBytesPerInput+3)/4)
-	// Base tx overhead (~11 vB) + each P2QRH output (8B value + 1B len + 34B script = 43 vB).
+	// Base tx overhead (~11 vB) + each P2MR output (8B value + 1B len + 34B script = 43 vB).
 	baseVBytes := int64(11)
 	vbytesPerOutput := int64(43)
 
@@ -199,7 +210,7 @@ func (a *PQBTCAssembler) PreSign(_ context.Context, spec PQBTCReleaseSpec) (*Uns
 		}
 	}
 	if feeSat == 0 {
-		return nil, nil, fmt.Errorf("pqbtc assembler: insufficient confirmed P2QRH balance (%d sat) for %d sat + fee",
+		return nil, nil, fmt.Errorf("pqbtc assembler: insufficient confirmed P2MR balance (%d sat) for %d sat + fee",
 			totalIn, spec.ValueSat)
 	}
 
@@ -225,7 +236,7 @@ func (a *PQBTCAssembler) PreSign(_ context.Context, spec PQBTCReleaseSpec) (*Uns
 
 	sighashes := make([][32]byte, len(selected))
 	for i := range selected {
-		sh, err := pqbtc.CalcPQSigHash(msgTx, i, prevOuts, leafHash, hashType)
+		sh, err := pqbtc.SigHash(msgTx, i, prevOuts, leafHash, hashType, nil)
 		if err != nil {
 			return nil, nil, fmt.Errorf("pqbtc assembler: sighash input %d: %w", i, err)
 		}

@@ -12,6 +12,9 @@ import (
 	"lux.network/bridge/internal/pqbtc"
 )
 
+// enforced is a chain that validates P2MR and PQ signature leaves.
+var enforced = pqbtc.Rules{P2MR: true, PQLeaf: true}
+
 func TestDerivePQBTCAddress_PulsarAndMagnetar(t *testing.T) {
 	var seed [32]byte
 	for i := range seed {
@@ -41,16 +44,16 @@ func TestDerivePQBTCAddress_PulsarAndMagnetar(t *testing.T) {
 		network    string
 		wantPrefix string
 	}{
-		{"mainnet_pulsar65", ProtocolPulsarM65, hex.EncodeToString(p65.PublicKey()), "BITCOIN_MAINNET", "bc1r"},
-		{"testnet_pulsar65", ProtocolPulsarM65, "0x" + hex.EncodeToString(p65.PublicKey()), "BITCOIN_TESTNET", "tb1r"},
-		{"regtest_pulsar87", ProtocolPulsarM87, hex.EncodeToString(p87.PublicKey()), "BITCOIN_REGTEST", "bcrt1r"},
-		{"mainnet_magnetar", ProtocolMagnetar, hex.EncodeToString(m192s.PublicKey()), "PQBTC_MAINNET", "bc1r"},
-		{"testnet_magnetar", ProtocolMagnetar, hex.EncodeToString(m192s.PublicKey()), "PQBTC_TESTNET", "tb1r"},
+		{"mainnet_pulsar65", ProtocolPulsarM65, hex.EncodeToString(p65.PublicKey()), "BITCOIN_MAINNET", "bc1z"},
+		{"testnet_pulsar65", ProtocolPulsarM65, "0x" + hex.EncodeToString(p65.PublicKey()), "BITCOIN_TESTNET", "tb1z"},
+		{"regtest_pulsar87", ProtocolPulsarM87, hex.EncodeToString(p87.PublicKey()), "BITCOIN_REGTEST", "bcrt1z"},
+		{"mainnet_magnetar", ProtocolMagnetar, hex.EncodeToString(m192s.PublicKey()), "PQBTC_MAINNET", "bc1z"},
+		{"testnet_magnetar", ProtocolMagnetar, hex.EncodeToString(m192s.PublicKey()), "PQBTC_TESTNET", "tb1z"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, err := DerivePQBTCAddressFromProtocol(tc.proto, tc.pkHex, tc.network)
+			addr, err := DerivePQBTCAddressFromProtocol(enforced, tc.proto, tc.pkHex, tc.network)
 			if err != nil {
 				t.Fatalf("DerivePQBTCAddressFromProtocol: %v", err)
 			}
@@ -60,13 +63,20 @@ func TestDerivePQBTCAddress_PulsarAndMagnetar(t *testing.T) {
 			if _, err := pqbtc.DecodeAddress(addr); err != nil {
 				t.Fatalf("derived address failed strict BIP-360 decode: %v", err)
 			}
+			// No custody address is issued for a chain that would let
+			// anyone spend it.
+			for _, rules := range []pqbtc.Rules{{}, {P2MR: true}} {
+				if _, err := DerivePQBTCAddressFromProtocol(rules, tc.proto, tc.pkHex, tc.network); !errors.Is(err, pqbtc.ErrNotEnforced) {
+					t.Fatalf("rules %+v: got %v, want ErrNotEnforced", rules, err)
+				}
+			}
 		})
 	}
 }
 
 func TestDerivePQBTCAddressFromProtocol_RejectsClassicalProtocols(t *testing.T) {
 	for _, proto := range []Protocol{ProtocolDefault, ProtocolCGGMP21, ProtocolFROST, ProtocolBLS, ProtocolDoerner} {
-		if _, err := DerivePQBTCAddressFromProtocol(proto, "deadbeef", "BITCOIN_MAINNET"); !errors.Is(err, pqbtc.ErrForbiddenScheme) {
+		if _, err := DerivePQBTCAddressFromProtocol(enforced, proto, "deadbeef", "BITCOIN_MAINNET"); !errors.Is(err, pqbtc.ErrForbiddenScheme) {
 			t.Errorf("classical protocol %q should fail with ErrForbiddenScheme, got %v", proto, err)
 		}
 	}
@@ -86,7 +96,16 @@ func TestDerivePQBTCRecoveryAddress_DualLeaf(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, _, err := DerivePQBTCRecoveryAddress(
+		pqbtc.Rules{P2MR: true},
+		pqbtc.SchemePulsarMLDSA65, hex.EncodeToString(p65.PublicKey()),
+		pqbtc.SchemeMagnetarSLHDSA192s, hex.EncodeToString(m192s.PublicKey()),
+		"BITCOIN_MAINNET",
+	); !errors.Is(err, pqbtc.ErrNotEnforced) {
+		t.Fatalf("recovery address without PQ leaf enforcement: got %v, want ErrNotEnforced", err)
+	}
 	addr, tree, err := DerivePQBTCRecoveryAddress(
+		enforced,
 		pqbtc.SchemePulsarMLDSA65, hex.EncodeToString(p65.PublicKey()),
 		pqbtc.SchemeMagnetarSLHDSA192s, hex.EncodeToString(m192s.PublicKey()),
 		"BITCOIN_MAINNET",
@@ -94,8 +113,8 @@ func TestDerivePQBTCRecoveryAddress_DualLeaf(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DerivePQBTCRecoveryAddress: %v", err)
 	}
-	if !strings.HasPrefix(addr, "bc1r") {
-		t.Fatalf("expected bc1r prefix, got %q", addr)
+	if !strings.HasPrefix(addr, "bc1z") {
+		t.Fatalf("expected bc1z prefix, got %q", addr)
 	}
 	if len(tree.Leaves()) != 2 {
 		t.Fatalf("expected 2 leaves, got %d", len(tree.Leaves()))

@@ -11,6 +11,7 @@ import (
 	"lux.network/bridge/internal/bchain"
 	"lux.network/bridge/internal/depositcheck"
 	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/txassembler"
 	"lux.network/bridge/internal/xrpl"
 	"zap-proto.io/zip"
 )
@@ -210,6 +211,16 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 			"detail": "amount must be > 0",
 		})
 	}
+	// Both legs must name an asset the bridge has on that network. The
+	// deposit check reads the balance of the registered asset and the
+	// release pays the registered asset; a name the registry lacks would be
+	// priced as whatever it spells and settled as something else.
+	if detail := a.unknownAsset(req.SourceNetwork, req.SourceAsset, req.DestinationNetwork, req.DestinationAsset); detail != "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error":  "unknown_asset",
+			"detail": detail,
+		})
+	}
 
 	// Authoritative deposit/withdrawal gate. The per-token
 	// isDepositEnabled / isWithdrawalEnabled flags in
@@ -250,6 +261,19 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 		}
 	}
 
+	// Bitcoin destinations get the check the release assembler will apply:
+	// the address must decode for the network and name an output type
+	// consensus enforces there. A release that cannot be built is refused
+	// here, before the user deposits.
+	if isBTCNetwork(req.DestinationNetwork) {
+		if _, err := a.btcRules.Destination(btcNetworkFromInternalName(req.DestinationNetwork), req.DestinationAddress); err != nil {
+			return c.JSON(http.StatusBadRequest, map[string]string{
+				"error":  "bad_destination",
+				"detail": err.Error(),
+			})
+		}
+	}
+
 	// Destination tag (optional; XRP-only in practice). XRPL's
 	// DestinationTag is a uint32 — reject anything outside [0, 2^32-1]
 	// with a clear error and narrow to the domain type for storage.
@@ -266,41 +290,44 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 		destTag = &v
 	}
 
-	// Step 0 — snapshot the quote from the B-Chain.
+	// Step 0 — snapshot the quote.
 	//
-	// The B-Chain RPC's bridge_estimateFee is the source of truth for
-	// what the destination-side release tx will actually pay the user.
-	// Without this snapshot the signing driver would fall back to the
-	// raw input amount (sw.Amount) and the destination chain would
-	// receive 0.01-units-of-native regardless of source/destination
-	// price difference — i.e. 0.01 LUX for a 0.01 ETH input, not the
-	// ~14 LUX the quote endpoint promised.
-	//
-	// We fail at create time rather than at signing time: the user has
-	// already accepted a quote via GET /v1/bridge/quote, so refusing
-	// to commit a fresh server-side quote here means prices flapped
-	// during the round-trip — better surfaced now (the SDK can retry)
-	// than silently mis-paid later.
-	//
-	// When a.bchain is nil (test rigs that didn't wire one), the
-	// snapshot is skipped and the signing driver falls back to
-	// sw.Amount — preserves the pre-fix path for tests that don't
-	// exercise pricing.
-	var quoteSnap *bchain.FeeEstimate
+	// The quote is what the release will pay: the signing driver sends
+	// ReceiveAmount of the destination asset and nothing else. A swap with
+	// no quote has no amount to pay, so it is refused here, before the user
+	// deposits, rather than created and paid out at the deposited number of
+	// units in a different asset.
+	var quote serverQuote
 	if a.bchain != nil {
-		amtStr := strconv.FormatFloat(req.Amount, 'f', -1, 64)
 		est, err := a.bchain.EstimateFee(c.Context(), bchain.EstimateFeeParams{
 			SourceChain: req.SourceNetwork,
 			DestChain:   req.DestinationNetwork,
 			SourceAsset: req.SourceAsset,
 			DestAsset:   req.DestinationAsset,
-			Amount:      amtStr,
+			Amount:      strconv.FormatFloat(req.Amount, 'f', -1, 64),
 			Refuel:      req.Refuel,
 		})
 		if err != nil {
 			return rpcErrToHTTP(c, err, "estimateFee")
 		}
-		quoteSnap = est
+		quote = feeEstimateToServerQuote(est)
+	} else if q, ok := standaloneQuote(req.SourceAsset, req.DestinationAsset, req.Amount, a.saleAssets); ok {
+		quote = q
+	}
+	if !(quote.ReceiveAmount > 0) {
+		return c.JSON(http.StatusServiceUnavailable, map[string]string{
+			"error":  "price_unknown",
+			"detail": fmt.Sprintf("no price for %s to %s", req.SourceAsset, req.DestinationAsset),
+		})
+	}
+	// A Bitcoin output below the dust threshold is not relayed.
+	if isBTCNetwork(req.DestinationNetwork) {
+		if sats, ok := btcSats(quote.ReceiveAmount); !ok || sats < txassembler.BTCDustSat {
+			return c.JSON(http.StatusBadRequest, map[string]string{
+				"error":  "bad_amount",
+				"detail": fmt.Sprintf("amount received must be at least %d sat", txassembler.BTCDustSat),
+			})
+		}
 	}
 
 	// Step 0 — enforce active bridge security profile (HIP-0103 / LP-4015).
@@ -385,16 +412,9 @@ func (a *API) swapsCreateNative(c *zip.Ctx) error {
 		swap.ReleaseWalletID = releaseWallet.Name
 		swap.ReleaseAddress = releaseWallet.Address
 	}
-	if quoteSnap != nil {
-		net := parseAmount(quoteSnap.NetAmount)
-		swap.ReceiveAmount = net
-		swap.MinReceiveAmount = net * (1 - DefaultSlippage)
-		swap.ServiceFee = parseAmount(quoteSnap.FeeAmount)
-	} else if q, ok := standaloneQuote(req.SourceAsset, req.DestinationAsset, req.Amount, a.saleAssets); ok {
-		swap.ReceiveAmount = q.ReceiveAmount
-		swap.MinReceiveAmount = q.MinReceiveAmount
-		swap.ServiceFee = q.ServiceFee
-	}
+	swap.ReceiveAmount = quote.ReceiveAmount
+	swap.MinReceiveAmount = quote.MinReceiveAmount
+	swap.ServiceFee = quote.ServiceFee
 	if err := a.store.Create(writeCtx, swap); err != nil {
 		if errors.Is(err, ErrNotWriterLeader) || errors.Is(err, ErrStaleFencingEpoch) {
 			return a.notLeaderResponse(c)
@@ -626,6 +646,11 @@ func (a *API) swapsInjectRawTxNative(c *zip.Ctx) error {
 	sw, err := a.store.Patch(writeCtx, id, func(s *Swap) {
 		s.DestRawTx = req.DestRawTx
 		s.DestTxHash = ""
+		// These bytes were not built here, so the recorded inputs no
+		// longer describe the swap's latest release. Without them a BTC
+		// swap is never re-signed (see Swap.ReleaseInputs); its earlier
+		// releases stay in DestTxHashes and are still watched.
+		s.ReleaseInputs = nil
 		s.Status = SwapStatusBroadcasting
 	})
 	if err != nil {

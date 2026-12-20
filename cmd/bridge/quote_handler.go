@@ -57,6 +57,13 @@ func (a *API) quoteNative(c *zip.Ctx) error {
 		})
 	}
 
+	if detail := a.unknownAsset(src, srcTok, dst, dstTok); detail != "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error":  "unknown_asset",
+			"detail": detail,
+		})
+	}
+
 	if a.bchain == nil {
 		if q, ok := standaloneQuote(srcTok, dstTok, amtFloat, a.saleAssets); ok {
 			return c.JSON(http.StatusOK, envelope{Data: map[string]any{

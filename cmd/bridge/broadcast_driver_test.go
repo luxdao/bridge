@@ -71,6 +71,7 @@ func seedBroadcastingSwap(t *testing.T, store SwapStore, destNet, rawTx string) 
 	sw := &Swap{
 		Status:             SwapStatusBroadcasting,
 		Amount:             0.1,
+		ReceiveAmount:      0.1,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: destNet,
@@ -432,6 +433,7 @@ func TestEndToEnd_FullPipelineWithAssembler(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusUserDepositPending,
 		Amount:             0.1,
+		ReceiveAmount:      0.1,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -516,6 +518,7 @@ func TestEndToEnd_AllDriversChained(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusUserDepositPending,
 		Amount:             0.1,
+		ReceiveAmount:      0.1,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -619,8 +622,8 @@ func (s stringErr) Error() string { return string(s) }
 func TestBroadcast_StaleBTCFee_ResetsForResign(t *testing.T) {
 	store := NewInMemoryStore()
 	bc := newFakeBroadcaster()
-	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", "0200000001deadbeef")
-	bc.failFor("BITCOIN_TESTNET", "0200000001deadbeef",
+	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", btcSampleRawTx)
+	bc.failFor("BITCOIN_TESTNET", btcSampleRawTx,
 		errors.New("broadcast: btc POST /tx HTTP 400: sendrawtransaction RPC error: min relay fee not met, 250 < 1000"))
 
 	d := NewBroadcastDriver(store, bc, time.Hour, nil)
@@ -644,30 +647,75 @@ func TestBroadcast_StaleBTCFee_ResetsForResign(t *testing.T) {
 		t.Errorf("Rebuilds stat should be 1, got %d", d.Stats().Rebuilds)
 	}
 }
-func TestBroadcast_StaleBTCFee_MaxRebuilds_FailsSwap(t *testing.T) {
+
+// TestBroadcast_StaleBTCFee_MaxRebuilds_ParksSwap: the node keeps refusing
+// the release for fee until the rebuild ceiling. The release was posted, and
+// a refusal does not prove an earlier post was not accepted, so the swap is
+// parked for an operator rather than failed.
+func TestBroadcast_StaleBTCFee_MaxRebuilds_ParksSwap(t *testing.T) {
 	store := NewInMemoryStore()
 	bc := newFakeBroadcaster()
-	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", "0200000001deadbeef")
+	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", btcSampleRawTx)
 	_, _ = store.Patch(t.Context(), sw.ID, func(s *Swap) {
 		s.BroadcastRebuilds = DefaultBroadcastMaxRebuilds - 1
 	})
-	bc.failFor("BITCOIN_TESTNET", "0200000001deadbeef",
+	bc.failFor("BITCOIN_TESTNET", btcSampleRawTx,
 		errors.New("broadcast: btc POST /tx HTTP 400: mempool min fee not met, 500 < 4200"))
 
 	d := NewBroadcastDriver(store, bc, time.Hour, nil)
 	d.Tick(t.Context())
 
 	got, _ := store.Get(t.Context(), sw.ID)
-	if got.Status != SwapStatusFailed {
-		t.Fatalf("hitting rebuild ceiling should fail the swap, got %q", got.Status)
+	if got.Status != SwapStatusAwaitingConfirmation {
+		t.Fatalf("at the rebuild ceiling a posted release parks, got %q", got.Status)
 	}
 	if got.BroadcastRebuilds != DefaultBroadcastMaxRebuilds {
 		t.Errorf("BroadcastRebuilds should reach the ceiling, got %d", got.BroadcastRebuilds)
 	}
-	if !strings.Contains(strings.ToLower(got.LastError), "swap failed") {
+	if len(got.DestTxHashes) != 1 || got.DestTxHash != got.DestTxHashes[0] {
+		t.Errorf("the posted release must stay on watch: DestTxHash=%q DestTxHashes=%v", got.DestTxHash, got.DestTxHashes)
+	}
+	if !strings.Contains(got.LastError, "fee below relay") {
 		t.Errorf("LastError should explain the ceiling hit, got %q", got.LastError)
 	}
 }
+
+// TestBroadcast_BTC_UnparseableBytesAreNotPosted: bytes with no txid cannot
+// be recorded, so they never reach a node.
+func TestBroadcast_BTC_UnparseableBytesAreNotPosted(t *testing.T) {
+	for _, raw := range []string{"0200000001deadbeef", "0Xzz", "not hex"} {
+		store := NewInMemoryStore()
+		bc := newFakeBroadcaster()
+		sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", raw)
+		bc.okFor("BITCOIN_TESTNET", raw, "btctxid123")
+
+		NewBroadcastDriver(store, bc, time.Hour, nil).Tick(t.Context())
+
+		if bc.calls.Load() != 0 {
+			t.Errorf("%q: posted to the node", raw)
+		}
+		if got, _ := store.Get(t.Context(), sw.ID); got.Status != SwapStatusFailed || !strings.Contains(got.LastError, "not a transaction") {
+			t.Errorf("%q: status %q, LastError %q", raw, got.Status, got.LastError)
+		}
+	}
+}
+
+// A 0X prefix is accepted by the broadcaster, so it must be by the recorder.
+func TestBroadcast_BTC_RecordsUppercasePrefixedBytes(t *testing.T) {
+	store := NewInMemoryStore()
+	bc := newFakeBroadcaster()
+	raw := "0X" + btcSampleRawTx
+	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", raw)
+	bc.failFor("BITCOIN_TESTNET", raw, errors.New("context deadline exceeded"))
+
+	NewBroadcastDriver(store, bc, time.Hour, nil).Tick(t.Context())
+
+	got, _ := store.Get(t.Context(), sw.ID)
+	if bc.calls.Load() != 1 || len(got.DestTxHashes) != 1 {
+		t.Fatalf("posted %d times with releases on record %v; want 1 and 1", bc.calls.Load(), got.DestTxHashes)
+	}
+}
+
 func TestIsStaleBTCFee_Matchers(t *testing.T) {
 	cases := []struct {
 		name string
@@ -739,6 +787,7 @@ func seedAwaitingConfirmationSwap(t *testing.T, store SwapStore, destNet, txid s
 	sw := &Swap{
 		Status:             SwapStatusAwaitingConfirmation,
 		Amount:             0.01,
+		ReceiveAmount:      0.01,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: destNet,
@@ -746,8 +795,11 @@ func seedAwaitingConfirmationSwap(t *testing.T, store SwapStore, destNet, txid s
 		DestinationAddress: "tb1qrecipient",
 		Signature:          "0xsig",
 		MPCSessionID:       "sess",
-		DestRawTx:          "0200000001deadbeef",
+		DestRawTx:          btcSampleRawTx,
 		DestTxHash:         txid,
+		DestTxHashes:       []string{txid},
+		ReleaseWalletID:    "btc-wallet-1",
+		ReleaseInputs:      []ReleaseInput{{TxID: strings.Repeat("ab", 32), Vout: 0, ValueSat: 2_000_000}},
 		BroadcastAt:        time.Now().UTC(),
 		LastFeeRate:        10,
 	}
@@ -764,8 +816,8 @@ func seedAwaitingConfirmationSwap(t *testing.T, store SwapStore, destNet, txid s
 func TestBroadcast_BTC_ParksAwaitingConfirmation(t *testing.T) {
 	store := NewInMemoryStore()
 	bc := newFakeBroadcaster()
-	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", "0200000001deadbeef")
-	bc.okFor("BITCOIN_TESTNET", "0200000001deadbeef", "btctxid123")
+	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", btcSampleRawTx)
+	bc.okFor("BITCOIN_TESTNET", btcSampleRawTx, "btctxid123")
 
 	d := NewBroadcastDriver(store, bc, time.Hour, nil)
 	d.SetConfirmer(newFakeConfirmer())
@@ -793,8 +845,8 @@ func TestBroadcast_BTC_ParksAwaitingConfirmation(t *testing.T) {
 func TestBroadcast_BTC_NoConfirmer_CompletesImmediately(t *testing.T) {
 	store := NewInMemoryStore()
 	bc := newFakeBroadcaster()
-	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", "0200000001deadbeef")
-	bc.okFor("BITCOIN_TESTNET", "0200000001deadbeef", "btctxid123")
+	sw := seedBroadcastingSwap(t, store, "BITCOIN_TESTNET", btcSampleRawTx)
+	bc.okFor("BITCOIN_TESTNET", btcSampleRawTx, "btctxid123")
 
 	d := NewBroadcastDriver(store, bc, time.Hour, nil) // no SetConfirmer
 	d.Tick(t.Context())
@@ -898,10 +950,11 @@ func TestConfirm_BTC_TimeoutRebuildsWithHigherFee(t *testing.T) {
 	}
 }
 
-// TestConfirm_BTC_TimeoutMaxRebuildsFailsSwap: a tx that stays
-// unconfirmed through the rebuild ceiling fails the swap rather than
-// bumping the fee forever.
-func TestConfirm_BTC_TimeoutMaxRebuildsFailsSwap(t *testing.T) {
+// TestConfirm_BTC_TimeoutMaxRebuildsParksSwap: at the rebuild ceiling the
+// watcher stops bumping but does not fail the swap. The broadcast release is
+// still a valid transaction and may be mined; a failed status would invite
+// a refund on top of it.
+func TestConfirm_BTC_TimeoutMaxRebuildsParksSwap(t *testing.T) {
 	store := NewInMemoryStore()
 	bc := newFakeBroadcaster()
 	sw := seedAwaitingConfirmationSwap(t, store, "BITCOIN_TESTNET", "btctxidABC")
@@ -918,14 +971,29 @@ func TestConfirm_BTC_TimeoutMaxRebuildsFailsSwap(t *testing.T) {
 	d.Tick(t.Context())
 
 	got, _ := store.Get(t.Context(), sw.ID)
-	if got.Status != SwapStatusFailed {
-		t.Fatalf("status = %q, want failed at ceiling", got.Status)
+	if got.Status != SwapStatusAwaitingConfirmation {
+		t.Fatalf("status = %q, want still awaiting confirmation at the ceiling", got.Status)
 	}
 	if got.BroadcastRebuilds != DefaultBroadcastMaxRebuilds {
 		t.Errorf("BroadcastRebuilds = %d, want %d", got.BroadcastRebuilds, DefaultBroadcastMaxRebuilds)
 	}
-	if !strings.Contains(got.LastError, "swap failed") {
-		t.Errorf("LastError = %q, want 'swap failed'", got.LastError)
+	if got.DestTxHash != "btctxidABC" || len(got.DestTxHashes) != 1 {
+		t.Errorf("release txid lost: DestTxHash=%q DestTxHashes=%v", got.DestTxHash, got.DestTxHashes)
+	}
+	if !strings.Contains(got.LastError, "do not refund") {
+		t.Errorf("LastError = %q, want the operator instruction", got.LastError)
+	}
+
+	// Further ticks neither bump again nor fail it, and a late
+	// confirmation still completes the swap.
+	d.Tick(t.Context())
+	if got, _ = store.Get(t.Context(), sw.ID); got.Status != SwapStatusAwaitingConfirmation || got.BroadcastRebuilds != DefaultBroadcastMaxRebuilds {
+		t.Fatalf("after another tick: status=%q rebuilds=%d", got.Status, got.BroadcastRebuilds)
+	}
+	fc.setConfirmed("BITCOIN_TESTNET", "btctxidABC", true)
+	d.Tick(t.Context())
+	if got, _ = store.Get(t.Context(), sw.ID); got.Status != SwapStatusCompleted {
+		t.Fatalf("status = %q, want completed once the release confirms", got.Status)
 	}
 }
 

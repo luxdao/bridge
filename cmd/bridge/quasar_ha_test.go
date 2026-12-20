@@ -712,6 +712,7 @@ func TestBridgeQuasarHA_TwoInstanceContentionAndFailover(t *testing.T) {
 		ID:                 "swap_ha_epoch1",
 		Status:             SwapStatusUserDepositPending,
 		Amount:             1.5,
+		ReceiveAmount:             1.5,
 		SourceNetwork:      "ETHEREUM_MAINNET",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_MAINNET",

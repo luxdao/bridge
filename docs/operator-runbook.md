@@ -228,9 +228,9 @@ kubectl -n lux-bridge rollout restart deployment/lux-bridge
 ```
 
 Adding a network requires no code change and no DB migration. The
-in-binary token registry (`internal/tokens`) covers detection +
-calldata for known assets; `networks.yaml` controls what the SPA
-and `/v1/bridge/networks` advertise.
+token registry is the in-binary table (`internal/tokens`) plus every
+token row in `networks.yaml`; it decides which assets can be quoted,
+deposited and paid on each network. See "Add a new token mapping".
 
 ---
 
@@ -362,9 +362,24 @@ bridged assets. To add a new ERC-20 mapping that the deposit watcher +
 tx assembler should recognize, edit `internal/tokens/tokens.go` and
 ship a new image — there is no runtime token-registration endpoint yet.
 
-`networks.yaml` Token entries control SPA listings and per-token caps
-only; they do **not** wire detection or calldata. Detection +
-calldata live in `internal/tokens`.
+A token row in `networks.yaml` is also registered at boot, with its
+`contract` and `decimals`, and is then used for deposit detection and
+release calldata exactly like a built-in row.
+
+**A row with no `contract` is the network's native coin.** Its deposits
+are read with `eth_getBalance` and its payouts are plain value
+transfers. Every ERC-20 row must carry its contract address: a second
+contract-less row on a network would let a deposit of the native coin
+count as a deposit of that token.
+
+An asset the registry does not name on a network is refused:
+`/v1/bridge/quote` and `POST /v1/bridge/swaps` answer 400
+`unknown_asset`. A route with no price answers 503 `price_unknown` and
+creates nothing. A stored swap with no quoted amount, or naming an
+asset that is not registered on its network, is failed before signing
+(`last_error` ends "…so nothing was paid out.") and pays nothing. Its
+deposit stays at the deposit address: the refund driver only returns
+deposits of releases that ran out of gas, so an operator returns it.
 
 ---
 
@@ -561,8 +576,65 @@ that sits unconfirmed past `--btc-confirm-timeout` (default 30m) is
 rebuilt at a bumped RBF feerate (+25%+1, compounding, floored via the
 swap's persisted `last_fee_rate`); a fee-below-relay-floor reject on
 submit takes the same rebuild path. Both draw from one ceiling
-(`broadcast_rebuilds`, default 5) — past it the swap moves to `failed`
-with the reason in `last_error`, and the deposit needs a sweep.
+(`broadcast_rebuilds`, default 5).
+
+A rebuild is a replacement, not a second payment: it spends the same
+inputs (`release_inputs`) from the same wallet as the release it bumps,
+so only one of them can confirm. The txid of every signed release is
+kept in `dest_tx_hashes` from before it is first posted, and the watcher
+checks all of them.
+
+**A swap with anything in `dest_tx_hashes` may already be paid, or may
+still get paid. It is never marked `failed` and never auto-refunded. Do
+not refund it by hand without checking Bitcoin first.** Such a swap
+stays in `bridge_transfer_pending_confirmation` with the reason in
+`last_error` when:
+
+- the rebuild ceiling is reached;
+- a node refuses the release (for example "inputs missing or spent",
+  which is also what a node says about a release that already confirmed);
+- the release cannot be rebuilt: its inputs are not recorded (signed by
+  an older build, or bytes injected with `/admin/swaps/:id/inject-raw-tx`)
+  or its wallet left the pool;
+- the pool wallet cannot cover a higher fee.
+
+To resolve one: look up each txid in `dest_tx_hashes`. If one confirms,
+the watcher completes the swap by itself. If none can confirm any more
+(an input of every release is spent by a buried transaction that is not
+in the list), the swap is unpaid and can be settled by hand. To end a
+live one deliberately, spend one of its `release_inputs` back to the
+wallet at a higher fee and wait for that to be buried first.
+
+Only a swap with nothing signed can move to `failed`.
+
+The watcher asks the node the release was posted to. For Bitcoin that is
+the network's `broadcast.url` in `networks.yaml` (or its entry in
+`--source-rpc-overrides`), and it must be the Esplora transaction
+endpoint, ending in `/tx` (default `https://mempool.space/api/tx`): the
+release is POSTed to it and status is read from `<url>/<txid>/status`.
+
+Swap creation refuses a Bitcoin destination a release could not pay
+(`bad_destination`) and amounts under 546 sat (`bad_amount`).
+
+### Soft forks: `--btc-consensus`
+
+`--btc-consensus` / `BRIDGE_BTC_CONSENSUS` records which soft forks are
+active on each Bitcoin network, as `NETWORK=FEATURES` pairs
+(`mainnet` or `testnet`; features joined with `+`):
+
+| Feature | Meaning |
+|---|---|
+| `p2mr` | BIP-360 Pay-to-Merkle-Root (`bc1z…`) is enforced; releases may pay it |
+| `sunset-a`, `sunset-b` | BIP-361 phases; `sunset-a` stops change returning to legacy addresses |
+| `vN/LEN` | another enforced witness program, version N and LEN bytes |
+
+Example: `BRIDGE_BTC_CONSENSUS="testnet=p2mr"`. Empty (the default) is
+Bitcoin as deployed today: releases pay P2PKH, P2SH, P2WPKH, P2WSH and
+P2TR and refuse everything else.
+
+Set a feature **only after its activation is buried** on that network.
+Before activation such an output is anyone-can-spend; a release paying
+one loses the coins.
 
 Watch `bridge_btc_confirm_timeouts_total` (each increment = one stuck
 release rebuilt) and `bridge_broadcast_rebuilds_total` alongside it;

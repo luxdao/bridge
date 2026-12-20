@@ -101,6 +101,7 @@ func seedBridgeTransferPendingSwap(t *testing.T, store SwapStore, walletID, sour
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             0.1,
+		ReceiveAmount:      0.1,
 		SourceNetwork:      sourceNet,
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -198,6 +199,7 @@ func TestSigning_SkipsSwapsWithoutWalletID(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             1,
+		ReceiveAmount:      1,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		DestinationNetwork: "LUX_TESTNET",
 		DestinationAddress: "0xdest",
@@ -304,6 +306,7 @@ func TestSigning_OnlyTouchesBridgeTransferPending(t *testing.T) {
 	completed := &Swap{
 		Status:             SwapStatusCompleted,
 		Amount:             1,
+		ReceiveAmount:      1,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		DestinationNetwork: "LUX_TESTNET",
 		DepositAddress:     "wallet-completed###0xaddr",
@@ -361,6 +364,7 @@ func TestSigning_WithAssembler_PopulatesDestRawTx(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             0.1,
+		ReceiveAmount:      0.1,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -478,13 +482,12 @@ func TestReleaseAmount_PrefersReceiveAmount(t *testing.T) {
 	}
 }
 
-func TestReleaseAmount_FallsBackToInputAmount(t *testing.T) {
-	// Legacy row with no ReceiveAmount snapshot — fall back to the
-	// raw input amount so in-flight pre-fix swaps don't ship a
-	// zero-value release tx.
+// The deposited number is a count of the source asset. It is never what a
+// release pays.
+func TestReleaseAmount_IsZeroWithoutAQuote(t *testing.T) {
 	sw := &Swap{Amount: 0.01}
-	if got := releaseAmount(sw); got != 0.01 {
-		t.Errorf("releaseAmount=%v, want 0.01 (input-amount fallback)", got)
+	if got := releaseAmount(sw); got != 0 {
+		t.Errorf("releaseAmount=%v, want 0: no quote was recorded", got)
 	}
 }
 
@@ -616,6 +619,7 @@ func TestSigning_AdvancesUsingReleaseWallet(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             0.1,
+		ReceiveAmount:      0.1,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -700,6 +704,7 @@ func TestBuildSigningMessage_DeterministicAndHexed(t *testing.T) {
 	sw := &Swap{
 		ID:                 "swap_abc",
 		Amount:             0.5,
+		ReceiveAmount:      0.5,
 		DestinationAddress: "0xrecipient",
 		DestinationNetwork: "LUX_TESTNET",
 		DestinationAsset:   "LUX",
@@ -868,7 +873,8 @@ func TestSigningDriver_XRP_HappyPath(t *testing.T) {
 
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             1.0, // 1 XRP
+		Amount:             50, // 1 XRP
+		ReceiveAmount:      1.0,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "XRP_TESTNET",
@@ -892,6 +898,12 @@ func TestSigningDriver_XRP_HappyPath(t *testing.T) {
 	}
 	if got.DestRawTx == "" {
 		t.Error("DestRawTx must be populated by FinalizeXRP")
+	}
+	// The Payment carries the quoted 1 XRP (1,000,000 drops), not the
+	// deposited number: Amount is field 0x61, a native amount is
+	// 0x4000000000000000 | drops.
+	if !strings.Contains(strings.ToLower(got.DestRawTx), "6140000000000f4240") {
+		t.Errorf("payment does not carry 1 XRP: %s", got.DestRawTx)
 	}
 	if got.ReleaseWalletID != walletID {
 		t.Errorf("ReleaseWalletID = %q, want %q", got.ReleaseWalletID, walletID)
@@ -918,7 +930,8 @@ func TestSigningDriver_XRP_InsufficientBalance_ShortCircuits(t *testing.T) {
 
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             1.0,
+		Amount:             50,
+		ReceiveAmount:      1.0,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "XRP_TESTNET",
@@ -966,7 +979,8 @@ func TestSigningDriver_XRP_PoolEntryMissingPubKey_RollsBack(t *testing.T) {
 
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             0.1,
+		Amount:             5,
+		ReceiveAmount:      0.1,
 		DestinationNetwork: "XRP_TESTNET",
 		DestinationAsset:   "XRP",
 		DestinationAddress: "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",

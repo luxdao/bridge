@@ -66,6 +66,7 @@ func seedPendingSwap(t *testing.T, store SwapStore, sourceNet, asset, addr strin
 	sw := &Swap{
 		Status:             SwapStatusUserDepositPending,
 		Amount:             amount,
+		ReceiveAmount:      amount,
 		SourceNetwork:      sourceNet,
 		SourceAsset:        asset,
 		DestinationNetwork: "LUX_TESTNET",
@@ -156,6 +157,7 @@ func TestWatcher_Tick_SkipsSwapsWithoutDepositAddress(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusUserDepositPending,
 		Amount:             0.1,
+		ReceiveAmount:      0.1,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -178,6 +180,7 @@ func TestWatcher_Tick_SkipsMalformedSwap(t *testing.T) {
 	sw := &Swap{
 		Status:         SwapStatusUserDepositPending,
 		Amount:         0.1,
+		ReceiveAmount:  0.1,
 		SourceNetwork:  "ETHEREUM_SEPOLIA",
 		DepositAddress: "name###0xaddr",
 	}
@@ -202,6 +205,7 @@ func TestWatcher_Tick_OnlyTouchesPendingSwaps(t *testing.T) {
 	completed := &Swap{
 		Status:         SwapStatusCompleted,
 		Amount:         1,
+		ReceiveAmount:  1,
 		SourceNetwork:  "ETHEREUM_SEPOLIA",
 		SourceAsset:    "ETH",
 		DepositAddress: "name###0xcompleted",
@@ -406,6 +410,7 @@ func seedAgedPendingSwap(t *testing.T, store *InMemoryStore, agedBy time.Duratio
 	sw := &Swap{
 		Status:             SwapStatusUserDepositPending,
 		Amount:             0.5,
+		ReceiveAmount:      0.5,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -539,6 +544,7 @@ func TestWatcher_Expire_ZeroCreatedAtSkipped(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusUserDepositPending,
 		Amount:             0.5,
+		ReceiveAmount:      0.5,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",

@@ -535,29 +535,6 @@ func TestPreSign_ERC20MissingContract_RejectsClean(t *testing.T) {
 	}
 }
 
-func TestPreSign_UnknownAsset_FallsBackToNative(t *testing.T) {
-	// DestinationAsset is "UNOBTAINIUM" — not in registry → falls back
-	// to native pure-transfer mode (sanest default, preserves
-	// backward compat for tests that don't seed a registry).
-	p := &StaticProvider{GasPrice: map[string]*big.Int{"LUX_TESTNET": big.NewInt(1)}}
-	a := New(p)
-	a.SetNetwork("LUX_TESTNET", txAsmNetwork(96368))
-	a.Tokens = tokens.NewRegistry() // empty registry
-	unsigned, err := a.PreSign(context.Background(), SwapIntent{
-		DestinationNetwork: "LUX_TESTNET",
-		DestinationAsset:   "UNOBTAINIUM",
-		DestinationAddress: "0xa28fAE14eB42e7A5C36Ad2D774a2b7Eb293c4473",
-		Amount:             0.001,
-		SenderAddress:      "0x3535353535353535353535353535353535353535",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(unsigned.Data) != 0 {
-		t.Errorf("unknown asset should fall back to native path; got data=%x", unsigned.Data)
-	}
-}
-
 // txAsmNetwork is a small helper to build a default PerNetwork for tests.
 func txAsmNetwork(chainID int64) PerNetwork {
 	return PerNetwork{

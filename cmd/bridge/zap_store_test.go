@@ -32,6 +32,7 @@ func newTestSwap(id string) *Swap {
 	return &Swap{
 		ID:                 id,
 		Amount:             1.5,
+		ReceiveAmount:      1.5,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",

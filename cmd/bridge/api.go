@@ -14,6 +14,7 @@ import (
 	"lux.network/bridge/internal/bchain"
 	"lux.network/bridge/internal/depositcheck"
 	"lux.network/bridge/internal/mchain"
+	"lux.network/bridge/internal/tokens"
 	"lux.network/bridge/internal/txassembler"
 	"zap-proto.io/zip"
 )
@@ -66,6 +67,16 @@ type API struct {
 	// non-nil (and either bchain is set or no legacy --backend proxy is
 	// configured) the native handlers register.
 	store SwapStore
+
+	// btcRules is what each Bitcoin network's consensus enforces; nil is
+	// Bitcoin today. Shared with the BTC assembler.
+	btcRules txassembler.BTCRules
+
+	// assets is every (network, asset) the bridge can read a deposit of and
+	// build a payout for: the deposit check and the release assembler resolve
+	// assets through the same registry. An asset it does not name on a
+	// network is refused at quote and at create.
+	assets *tokens.Registry
 
 	// saleAssets holds optional AISale bridged-asset rates configured via
 	// BRIDGE_HANZO_SALE_ASSETS for standalone AI sale quotes.
@@ -136,7 +147,9 @@ func NewAPI(
 		mchain:   mchainClient,
 		depcheck: depCheckClient,
 		store:    store,
+		assets:   tokens.DefaultRegistry(),
 	}
+	registerConfigTokens(a.assets, cfg.Tokens)
 	if backendURL != "" {
 		u, err := url.Parse(backendURL)
 		if err == nil {
@@ -162,11 +175,31 @@ func NewAPI(
 // once, deliberately — never a default.
 func (a *API) EnableAdminRoutes() { a.adminRoutes = true }
 
+// SetTokens makes the API consult the registry the deposit check and the
+// release assembler were given, so all three agree on which assets exist.
+func (a *API) SetTokens(r *tokens.Registry) { a.assets = r }
+
+// unknownAsset names the first leg of a route whose asset the registry has no
+// record of on its network, or "" when both legs resolve.
+func (a *API) unknownAsset(srcNetwork, srcAsset, dstNetwork, dstAsset string) string {
+	if _, ok := a.assets.Lookup(srcNetwork, srcAsset); !ok {
+		return fmt.Sprintf("%s is not an asset on %s", srcAsset, srcNetwork)
+	}
+	if _, ok := a.assets.Lookup(dstNetwork, dstAsset); !ok {
+		return fmt.Sprintf("%s is not an asset on %s", dstAsset, dstNetwork)
+	}
+	return ""
+}
+
 func (a *API) SetProfile(p *bridge.BridgeProfile) {
 	if p != nil {
 		a.profile = p
 	}
 }
+
+// SetBTCRules records what each Bitcoin network's consensus enforces, so swap
+// creation refuses a destination a release could not pay.
+func (a *API) SetBTCRules(r txassembler.BTCRules) { a.btcRules = r }
 
 // SetReleaseStore wires the per-destination-network release-wallet
 // registry. Called from main.go after the mchain client + persistence

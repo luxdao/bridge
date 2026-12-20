@@ -299,6 +299,11 @@ func (d *RefundDriver) shouldRefund(sw *Swap, now time.Time) bool {
 	if sw.Status != SwapStatusBroadcasting {
 		return false
 	}
+	if len(sw.DestTxHashes) > 0 {
+		// A BTC release is on the destination network and may confirm;
+		// a refund now could pay the user twice.
+		return false
+	}
 	if sw.LastError == "" || sw.LastErrorAt.IsZero() {
 		return false
 	}

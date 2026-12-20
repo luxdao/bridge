@@ -12,6 +12,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -148,6 +149,7 @@ func TestSigning_DOT_InsufficientBalance_ShortCircuits(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             1.0, // 1 DOT
+		ReceiveAmount:      1.0,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "POLKADOT_TESTNET",
@@ -209,6 +211,7 @@ func TestSigning_DOT_WithoutDOTAssembler_FallsBackToPlaceholder(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             1.0,
+		ReceiveAmount:      1.0,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		DestinationNetwork: "POLKADOT_MAINNET",
 		DestinationAddress: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY",
@@ -243,6 +246,7 @@ func TestSigning_DOT_PreSign_QueriesChainContextEachTick(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             1.0,
+		ReceiveAmount:      1.0,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		DestinationNetwork: "POLKADOT_TESTNET",
 		DestinationAddress: recipientSS58,
@@ -290,6 +294,7 @@ func TestSigning_DOT_ChainContextError_RollsBack(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             1.0,
+		ReceiveAmount:      1.0,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		DestinationNetwork: "POLKADOT_TESTNET",
 		DestinationAddress: recipientSS58,
@@ -345,5 +350,50 @@ func TestExtractDOTValuePlanck(t *testing.T) {
 				t.Errorf("extractDOTValuePlanck(%s) = %s, want %s", tc.name, got, tc.value)
 			}
 		})
+	}
+}
+
+// A Polkadot release carries the quoted amount, not the deposited number:
+// 1,000,000 ZOO quoted at 2.5 DOT pays 2.5 DOT.
+func TestPreSignDOT_PaysTheQuotedAmount(t *testing.T) {
+	store := NewInMemoryStore()
+	pool, walletID, senderSS58 := makeDOTPool(t, store, pinDeterministicPub())
+	var raccBytes [32]byte
+	recipientSS58, _ := substrate.SS58Encode(raccBytes, substrate.SS58Generic)
+
+	dotAsm := txassembler.NewDOTAssembler()
+	dotAsm.SetNetwork("POLKADOT_TESTNET", txassembler.PerDOTNetwork{
+		SS58Prefix:         substrate.SS58Generic,
+		Decimals:           10,
+		CallIndex:          substrate.CallIndex{Section: 5, Method: 3},
+		ExistentialDeposit: big.NewInt(10_000_000_000),
+		FeePlanck:          big.NewInt(100_000_000),
+	})
+	d := NewSigningDriver(store, newFakeSigner(), time.Hour, nil)
+	d.SetDOTAssembler(dotAsm, newFakeDOTChainContext())
+	d.SetDOTReleasePool(pool)
+
+	call := func(deposited, quoted float64) []byte {
+		t.Helper()
+		u, _, err := d.preSignDOT(context.Background(), &Swap{
+			Amount:             deposited,
+			ReceiveAmount:      quoted,
+			SourceNetwork:      "ZOO_MAINNET",
+			DestinationNetwork: "POLKADOT_TESTNET",
+			DestinationAddress: recipientSS58,
+			DepositAddress:     "wallet###" + senderSS58,
+		}, walletID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.CallBytes
+	}
+
+	got := call(1_000_000, 2.5)
+	if want := call(2.5, 2.5); !bytes.Equal(got, want) {
+		t.Errorf("call = %x, want the 2.5 DOT transfer %x", got, want)
+	}
+	if deposited := call(1_000_000, 1_000_000); bytes.Equal(got, deposited) {
+		t.Error("the release carries the deposited number")
 	}
 }

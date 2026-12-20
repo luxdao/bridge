@@ -157,3 +157,20 @@ func TestRegistry_NilSafety(t *testing.T) {
 		t.Error("nil Registry Register should error")
 	}
 }
+
+// An asset with no contract is read and paid as the network's native coin, so
+// a network has exactly one. A second contract-less row would let a deposit of
+// the native coin count as a deposit of that asset.
+func TestDefaultRegistry_OneNativeCoinPerNetwork(t *testing.T) {
+	native := map[string][]string{}
+	for _, info := range defaultTokens {
+		if info.Contract == "" {
+			native[info.Network] = append(native[info.Network], info.Asset)
+		}
+	}
+	for network, assets := range native {
+		if len(assets) > 1 {
+			t.Errorf("%s has %d contract-less assets %v; only the native coin may have none", network, len(assets), assets)
+		}
+	}
+}

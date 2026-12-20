@@ -185,6 +185,8 @@ func main() {
 		"network used for keygen of BTC release-pool wallets. Controls the bech32 hrp (mainnet=bc, testnet=tb) on the locally-derived P2WPKH address.")
 	btcReleaseBalanceThresholdSat := flag.Int64("btc-release-balance-threshold-sat", envOrInt64("BRIDGE_BTC_RELEASE_BALANCE_THRESHOLD_SAT", 100_000),
 		"BTC release wallet balance threshold below which the alerter logs a WARN at Acquire time (sat). Default 100_000 sat (0.001 BTC).")
+	btcConsensus := flag.String("btc-consensus", envOr("BRIDGE_BTC_CONSENSUS", ""),
+		"soft forks active on each Bitcoin network, as comma-separated NETWORK=FEATURES pairs (network: mainnet or testnet; features joined by +: p2mr = BIP-360, sunset-a / sunset-b = BIP-361 phases, vN/LEN = another enforced witness program). Example: testnet=p2mr. Empty means Bitcoin as deployed today. Set a feature only after it is buried on that network: before activation such an output is anyone-can-spend, so a release paying one loses the coins.")
 	btcMempoolMainnetURL := flag.String("btc-mempool-mainnet-url", envOr("BRIDGE_BTC_MEMPOOL_MAINNET_URL", ""),
 		"override the mempool.space mainnet base URL (e.g. an operator-hosted mempool.space mirror or btc.lux.network). Empty uses the public default.")
 	btcMempoolTestnetURL := flag.String("btc-mempool-testnet-url", envOr("BRIDGE_BTC_MEMPOOL_TESTNET_URL", ""),
@@ -599,8 +601,16 @@ func main() {
 		"quote_source", "bchain",
 	)
 
+	btcRules, err := txassembler.ParseBTCRules(*btcConsensus)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "--btc-consensus: %v\n", err)
+		os.Exit(1)
+	}
+
 	api := NewAPI(cfg, *backend, bchainClient, mchainClient, depCheckClient, swapStore)
 	api.SetProfile(profile)
+	api.SetBTCRules(btcRules)
+	api.SetTokens(tokenRegistry)
 
 	// Collect leader-only initialization hooks (executed synchronously at boot
 	// in standalone mode, or inside Quasar HA OnPromote once this replica holds
@@ -1000,6 +1010,7 @@ func main() {
 			btcMempoolClient,
 			btcMempoolClient,
 		)
+		btcAssembler.Rules = btcRules
 	}
 
 	// Parallel DOT-family pool. Keeps a fresh set of substrate-flavoured

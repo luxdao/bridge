@@ -1,26 +1,29 @@
 // Copyright (C) 2024-2026, Lux Industries Inc. All rights reserved.
 // See the file LICENSE for licensing terms.
 
-// Package pqbtc implements BIP-360 Pay-to-Quantum-Resistant-Hash (P2QRH)
-// post-quantum native Bitcoin support for Lux, Hanzo, and Zoo custody and
-// bridge flows.
+// Package pqbtc implements BIP-360 Pay-to-Merkle-Root (P2MR) outputs and the
+// post-quantum custody rules Lux, Hanzo and Zoo bridge flows apply to Bitcoin.
 //
-// Cryptographic surface (strict-PQ only):
-//   - FIPS 204 ML-DSA-65 / ML-DSA-87 via github.com/luxfi/pulsar (threshold-compatible Class N1)
-//   - FIPS 205 SLH-DSA-SHAKE-192s / 192f / 256s via github.com/luxfi/magnetar
+// Spec: BIP-360 v0.13.0 (Draft). A P2MR output is a SegWit version 2 program
+// whose 32 bytes are the Merkle root of a BIP-341 script tree. There is no
+// internal key and no key path, so no public key is on chain until a leaf is
+// spent. BIP-360 defines no post-quantum signature scheme.
 //
-// Classical secp256k1 / Schnorr key-path spends (P2TR), classical SegWit v0
-// (P2WPKH/P2WSH), legacy P2PKH/P2SH, and hybrid classical+PQ combiners (such as
-// X-Wing / X25519) are explicitly rejected under strict-PQ validation.
+// What this package provides:
+//   - P2MR addresses, scriptPubKeys, script trees and control blocks, checked
+//     against the BIP-360 reference vectors.
+//   - The BIP-342 signature message for a P2MR script-path spend.
+//   - PQ signature leaves (leaf version PQLeafVersion) carrying FIPS 204
+//     ML-DSA via lux.network/pulsar or FIPS 205 SLH-DSA via lux.network/magnetar.
+//   - Rules, the record of what the target chain's consensus enforces, and
+//     classification of every standard output type by quantum exposure.
 //
-// Boundary note:
-//   - Strict PQ (BIP-360 P2QRH + Pulsar ML-DSA-65/87 + Magnetar SLH-DSA) is
-//     the unconditional default for native PQ-BTC (qBTC, LBTC, ZBTC) across
-//     Lux, Hanzo, and Zoo (devnet, testnet, mainnet).
-//   - Classical Bitcoin L1 Taproot/SegWit MPC custody (mpcd CGGMP21/FROST) is
-//     preserved strictly as an explicit opt-in external-L1 ingress adapter for
-//     legacy Bitcoin L1 deposits until Bitcoin activates BIP-360, settling
-//     into 100% PQ native qBTC / LBTC / ZBTC on Lux / Hanzo / Zoo.
+// Consensus boundary. Bitcoin treats a witness program it does not enforce as
+// anyone-can-spend (BIP-141), and BIP-360 executes an unknown leaf version as
+// success. P2MR is not active on Bitcoin mainnet, and PQLeafVersion is defined
+// by no BIP. Rules therefore defaults to enforcing nothing, and every custody
+// or release decision in this package refuses an output Rules does not mark
+// enforced.
 package pqbtc
 
 import (
@@ -78,8 +81,8 @@ func NetworkFromInternalName(internalName string) Network {
 	}
 }
 
-// Scheme identifies a strict post-quantum signature scheme permitted in BIP-360
-// P2QRH leaves. Identifiers align with LP-4970 / LP-4975 scheme registries.
+// Scheme identifies a strict post-quantum signature scheme permitted in a PQ
+// signature leaf. Identifiers align with LP-4970 / LP-4975 scheme registries.
 type Scheme uint8
 
 const (
@@ -204,27 +207,35 @@ func ValidateStrictPQProtocolName(name string) error {
 	}
 }
 
-// BIP-360 / P2QRH consensus and script encoding constants.
+// BIP-360 P2MR script encoding (§Address Format, §ScriptPubKey).
 const (
-	// P2QRHWitnessVersion is SegWit witness version 3 (OP_3 = 0x53), encoding
-	// as Bech32m `bc1r...` / `tb1r...` / `bcrt1r...` per BIP-360 P2QRH.
-	P2QRHWitnessVersion byte = 3
+	// P2MRWitnessVersion is SegWit witness version 2. Bech32m maps it to `z`,
+	// so addresses start `bc1z` / `tb1z` / `bcrt1z`.
+	P2MRWitnessVersion byte = 2
 
-	// P2QRHOpVersion is Bitcoin Script OP_3 (0x53).
-	P2QRHOpVersion byte = 0x53
+	// P2MROpVersion is OP_2 (0x52), the version opcode of the scriptPubKey.
+	P2MROpVersion byte = 0x52
 
-	// P2QRHProgramSize is the 32-byte P2QRH Merkle commitment witness program.
-	P2QRHProgramSize = 32
+	// P2MRProgramSize is the 32-byte script tree Merkle root.
+	P2MRProgramSize = 32
 
-	// P2QRHScriptPubKeySize is len(OP_3 || OP_DATA_32 || program[32]) = 34.
-	P2QRHScriptPubKeySize = 34
+	// P2MRScriptPubKeySize is len(OP_2 || OP_PUSHBYTES_32 || root) = 34.
+	P2MRScriptPubKeySize = 34
 
-	// P2QRHLeafVersion is the BIP-360 P2QRH script leaf version byte (0xC4),
-	// distinct from BIP-342 TapScript (0xC0) so P2QRH leaves can never collide
-	// with Taproot script leaves.
-	P2QRHLeafVersion byte = 0xC4
+	// TapscriptLeafVersion is the BIP-342 tapscript leaf version.
+	TapscriptLeafVersion byte = 0xC0
 
-	// MaxMerkleDepth caps P2QRH Merkle tree height (matching BIP-341 128-level cap).
+	// PQLeafVersion is the leaf version of a PQ signature leaf, whose script is
+	// scheme_id || public_key. No BIP assigns it: on Bitcoin an unknown leaf
+	// version executes as success, so Rules.PQLeaf gates every use.
+	PQLeafVersion byte = 0xC4
+
+	// AnnexTag is the first byte of a BIP-341 annex. A leaf version may not
+	// equal it, or a control block could be read as an annex.
+	AnnexTag byte = 0x50
+
+	// MaxMerkleDepth is the deepest script path a control block can carry
+	// (§Script Validation: m between 0 and 128).
 	MaxMerkleDepth = 128
 
 	// DomainContextPrefix is the FIPS 204 / FIPS 205 context prefix bound into
@@ -232,11 +243,12 @@ const (
 	DomainContextPrefix = "LUX-PQBTC-BIP360-V1"
 )
 
-// Tagged hash domain separators (BIP-340 / BIP-341 tagged SHA-256 style).
+// Tagged hash domain separators. The first three are the BIP-341 tags that
+// BIP-360 reuses unchanged.
 const (
-	TagP2QRHLeaf         = "BIP360/P2QRHLeaf"
-	TagP2QRHBranch       = "BIP360/P2QRHBranch"
-	TagPQSigHash         = "BIP360/PQSigHash"
+	TagTapLeaf           = "TapLeaf"
+	TagTapBranch         = "TapBranch"
+	TagTapSighash        = "TapSighash"
 	TagBridgeMint        = "LUX/PQBTC/Mint/v1"
 	TagBridgeBurn        = "LUX/PQBTC/Burn/v1"
 	TagExternalL1Ingress = "LUX/PQBTC/ExternalL1Ingress/v1"
@@ -244,22 +256,24 @@ const (
 
 // Typed sentinel errors.
 var (
-	ErrUnsupportedNetwork       = errors.New("pqbtc: unsupported bitcoin network")
-	ErrForbiddenScheme          = errors.New("pqbtc: forbidden or non-PQ signature scheme")
-	ErrInvalidBech32Encoding    = errors.New("pqbtc: invalid bech32m encoding")
-	ErrInvalidWitnessVersion    = errors.New("pqbtc: invalid witness version (expected v3 P2QRH)")
-	ErrInvalidProgramLength     = errors.New("pqbtc: invalid witness program length (expected 32 bytes)")
-	ErrClassicalScriptRejected  = errors.New("pqbtc: classical bitcoin script rejected in strict-PQ mode")
-	ErrClassicalKeyPathForbidden = errors.New("pqbtc: classical secp256k1/Schnorr key-path spend forbidden in BIP-360 P2QRH")
-	ErrNetworkMismatch          = errors.New("pqbtc: address network mismatch")
-	ErrInvalidPublicKey         = errors.New("pqbtc: invalid PQ public key")
-	ErrInvalidSignature         = errors.New("pqbtc: PQ signature verification failed")
-	ErrInvalidSignatureLength   = errors.New("pqbtc: invalid PQ signature length")
-	ErrInvalidLeaf              = errors.New("pqbtc: invalid P2QRH leaf")
-	ErrInvalidControlBlock      = errors.New("pqbtc: invalid P2QRH control block")
-	ErrMerkleProofMismatch      = errors.New("pqbtc: P2QRH Merkle proof does not match witness program")
-	ErrInvalidWitnessStack      = errors.New("pqbtc: invalid P2QRH witness stack")
-	ErrInvalidSighashType       = errors.New("pqbtc: sighash type forbidden in strict-PQ mode")
-	ErrInvalidTx                = errors.New("pqbtc: invalid transaction")
-	ErrStrictPQPolicyViolation  = errors.New("pqbtc: strict-PQ custody policy violation")
+	ErrUnsupportedNetwork        = errors.New("pqbtc: unsupported bitcoin network")
+	ErrForbiddenScheme           = errors.New("pqbtc: forbidden or non-PQ signature scheme")
+	ErrInvalidBech32Encoding     = errors.New("pqbtc: invalid bech32m encoding")
+	ErrInvalidWitnessVersion     = errors.New("pqbtc: invalid witness version (expected v2 P2MR)")
+	ErrInvalidProgramLength      = errors.New("pqbtc: invalid witness program length (expected 32 bytes)")
+	ErrClassicalScriptRejected   = errors.New("pqbtc: classical bitcoin script rejected in strict-PQ mode")
+	ErrClassicalKeyPathForbidden = errors.New("pqbtc: classical secp256k1/Schnorr key-path spend forbidden in BIP-360 P2MR")
+	ErrNetworkMismatch           = errors.New("pqbtc: address network mismatch")
+	ErrInvalidPublicKey          = errors.New("pqbtc: invalid PQ public key")
+	ErrInvalidSignature          = errors.New("pqbtc: PQ signature verification failed")
+	ErrInvalidSignatureLength    = errors.New("pqbtc: invalid PQ signature length")
+	ErrInvalidLeaf               = errors.New("pqbtc: invalid P2MR leaf")
+	ErrInvalidControlBlock       = errors.New("pqbtc: invalid P2MR control block")
+	ErrMerkleProofMismatch       = errors.New("pqbtc: P2MR Merkle proof does not match witness program")
+	ErrInvalidWitnessStack       = errors.New("pqbtc: invalid P2MR witness stack")
+	ErrInvalidSighashType        = errors.New("pqbtc: sighash type forbidden in strict-PQ mode")
+	ErrInvalidTx                 = errors.New("pqbtc: invalid transaction")
+	ErrStrictPQPolicyViolation   = errors.New("pqbtc: strict-PQ custody policy violation")
+	ErrNotEnforced               = errors.New("pqbtc: output type not enforced by consensus on this network")
+	ErrInvalidAddress            = errors.New("pqbtc: invalid bitcoin address")
 )

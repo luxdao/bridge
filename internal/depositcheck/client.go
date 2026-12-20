@@ -128,6 +128,11 @@ func RPCURLFor(network string) string {
 // implementation in Go yet).
 var ErrUnsupportedNetwork = errors.New("depositcheck: unsupported network")
 
+// ErrUnknownAsset means the token registry has no record of the asset on the
+// network, so there is no balance to read for it. It is never read as the
+// network's native coin.
+var ErrUnknownAsset = errors.New("depositcheck: asset is not registered on this network")
+
 // ErrSubstrateNotImplemented is returned for Polkadot / substrate
 // deposit checks. SS58 decoding + AccountInfo storage read against
 // the polkadot RPC are not implemented in Go yet; routed callers
@@ -266,10 +271,15 @@ func (c *Client) checkEVM(ctx context.Context, rpcURL, network, address, asset s
 		decimals = 18 // default — fits ETH/LUX/BNB/etc. (most native gas tokens)
 	)
 	if c.Tokens != nil {
-		if info, ok := c.Tokens.Lookup(network, asset); ok {
-			contract = info.Contract
-			decimals = info.Decimals
+		// An asset the registry cannot name has no balance to read. Reading
+		// the native coin instead confirmed a swap for 1 BTC "on Zoo" from a
+		// deposit of 1 ZOO.
+		info, ok := c.Tokens.Lookup(network, asset)
+		if !ok {
+			return false, fmt.Errorf("%w: %q on %s", ErrUnknownAsset, asset, network)
 		}
+		contract = info.Contract
+		decimals = info.Decimals
 	}
 
 	if contract == "" {

@@ -329,27 +329,6 @@ func TestCheck_EVM_NativeWithRegistry_UsesAssetDecimals(t *testing.T) {
 	}
 }
 
-func TestCheck_EVM_UnknownAsset_FallsBackToNative(t *testing.T) {
-	// Registry has no entry for "WEIRDO" → falls back to native path
-	// with 18 decimals (backward compat).
-	srv := ethBalanceServer(t, "0xDE0B6B3A7640000") // 1 ETH
-	reg := tokens.NewRegistry()                     // empty
-	c := &Client{
-		Timeout:         time.Second,
-		RPCURLOverrides: map[string]string{"ETHEREUM_SEPOLIA": srv.URL},
-		Tokens:          reg,
-	}
-	ok, err := c.Check(context.Background(), CheckParams{
-		NetworkInternalName: "ETHEREUM_SEPOLIA",
-		Address:             "0xa28fAE14eB42e7A5C36Ad2D774a2b7Eb293c4473",
-		Asset:               "WEIRDO", // not in registry
-		RequiredAmount:      0.5,
-	})
-	if err != nil || !ok {
-		t.Fatalf("unknown asset should fall back to native path; got (%v, %v)", ok, err)
-	}
-}
-
 func TestCheck_EVM_NoRegistry_BackwardCompat(t *testing.T) {
 	// Client.Tokens == nil → all EVM checks use the legacy native path.
 	// This proves callers who haven't migrated still get the old behavior.

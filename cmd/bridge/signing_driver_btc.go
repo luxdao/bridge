@@ -63,12 +63,15 @@ func btcNetworkFromInternalName(network string) txassembler.BTCNetwork {
 //
 // Failure modes:
 //   - assembler PreSign fails → roll back to bridge_transfer_pending
-//     (transient: probably a mempool.space hiccup).
+//     (transient: probably a mempool.space hiccup), unless the release
+//     can never be built (refused destination, dust) → failed.
+//   - any failure once an earlier attempt is on the network → back to the
+//     confirmation watcher; such a swap is never failed (btcParkOrFail).
 //   - gas pre-check fails → SwapStatusFailedInsufficientReleaseGas.
 //   - any sign call fails → roll back to bridge_transfer_pending;
 //     don't try to use the partial signatures.
-//   - Finalize fails → roll back; this shouldn't happen with valid
-//     signatures but the assembler validates pubkey length etc.
+//   - Finalize fails → roll back. Finalize verifies every signature
+//     against the transaction, so a bad MPC result stops here.
 func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 	if d.btcAssembler == nil {
 		// No BTC assembler configured — stall silently (mirror what
@@ -91,14 +94,25 @@ func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 		return
 	}
 
-	// Step 1 — pick a BTC release wallet.
-	entry, perr := d.btcPool.Acquire(ctx, sw.DestinationNetwork)
+	// Step 1 — pick a BTC release wallet. Once an attempt is on the
+	// network, a rebuild stays on its wallet and inputs.
+	entry, perr := d.btcReleaseEntry(ctx, sw)
 	if perr != nil || entry == nil {
 		if d.logger != nil {
 			d.logger.Warn("BTC release pool acquire failed",
 				"swap_id", sw.ID,
 				"err", perr,
 			)
+		}
+		if perr != nil && btcSigned(sw) {
+			// The earlier release cannot be replaced. Signing anything
+			// else could pay twice, so the swap waits on that release.
+			_, _ = d.store.Patch(ctx, sw.ID, func(s *Swap) {
+				if s.Status == SwapStatusBridgeTransferPending {
+					btcParkOrFail(s, SwapStatusFailed, "Bitcoin release cannot be rebuilt safely: "+perr.Error()+
+						". An earlier release may still confirm: do not refund. Operator action needed.")
+				}
+			})
 		}
 		return
 	}
@@ -127,14 +141,11 @@ func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 		return
 	}
 
-	// Step 3 — PreSign. Convert the swap's float Amount to sats.
-	// BTC has 8 decimal places, so 1 BTC == 1e8 sat. Multiplication
-	// is done with float math then truncated — for the values
-	// bridges handle (mBTC scale typically), float precision is
-	// adequate. Operators sending whole-BTC quantities should still
-	// be safe (1.0 → 100_000_000 exactly).
-	valueSat := int64(sw.Amount * 1e8)
-	if valueSat <= 0 {
+	// Step 3 — PreSign. Convert the quoted BTC amount to sats: 1 BTC ==
+	// 1e8 sat. The conversion goes through the decimal form of the amount,
+	// because float multiplication truncates (0.29 * 1e8 is 28999999).
+	valueSat, ok := btcSats(releaseAmount(sw))
+	if !ok {
 		d.failures.Add(1)
 		if d.logger != nil {
 			d.logger.Warn("BTC swap amount converts to ≤ 0 sat",
@@ -151,12 +162,28 @@ func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 		return
 	}
 
+	reserved, rerr := d.btcReservedInputs(ctx, sw.ID)
+	if rerr != nil {
+		d.failures.Add(1)
+		if d.logger != nil {
+			d.logger.Warn("BTC reserved-input lookup failed", "swap_id", sw.ID, "err", rerr)
+		}
+		_, _ = d.store.Patch(ctx, sw.ID, func(s *Swap) {
+			if s.Status == SwapStatusSigning {
+				s.Status = SwapStatusBridgeTransferPending
+			}
+		})
+		return
+	}
+
 	spec := txassembler.BTCSpec{
 		Network:     btcNetworkFromInternalName(sw.DestinationNetwork),
 		FromAddress: entry.Address,
 		FromPubKey:  entry.Pubkey,
 		ToAddress:   sw.DestinationAddress,
 		ValueSat:    valueSat,
+		Inputs:      btcPinnedInputs(sw),
+		Reserved:    reserved,
 		// On a rebuild (a recorded LastFeeRate from a prior attempt),
 		// floor the new tx strictly above the stuck one so it's a valid
 		// BIP-125 replacement. Zero on the first attempt → PreSign uses
@@ -173,18 +200,21 @@ func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 			)
 		}
 		isInsufficient := errors.Is(aerr, txassembler.ErrBTCInsufficientFunds)
+		isInvalid := errors.Is(aerr, txassembler.ErrBTCInvalidRelease)
 		_, _ = d.store.Patch(ctx, sw.ID, func(s *Swap) {
 			if s.Status != SwapStatusSigning {
 				return
 			}
-			if isInsufficient {
-				s.Status = SwapStatusFailedInsufficientReleaseGas
-				s.LastErrorAt = time.Now().UTC()
-				s.LastError = fmt.Sprintf(
+			switch {
+			case isInsufficient:
+				btcParkOrFail(s, SwapStatusFailedInsufficientReleaseGas, fmt.Sprintf(
 					"BTC release wallet %s has insufficient funds for %d sat (value) + fee. Fund and trigger a retry.",
 					entry.Address, valueSat,
-				)
-			} else {
+				))
+			case isInvalid:
+				// Retrying cannot fix an unpayable destination or amount.
+				btcParkOrFail(s, SwapStatusFailed, "Bitcoin release cannot be built: "+aerr.Error())
+			default:
 				s.Status = SwapStatusBridgeTransferPending
 				s.LastError = "BTC mempool/UTXO source unreachable while building tx — retrying"
 			}
@@ -215,10 +245,8 @@ func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 				)
 				_, _ = d.store.Patch(ctx, sw.ID, func(s *Swap) {
 					if s.Status == SwapStatusSigning {
-						s.Status = SwapStatusFailedInsufficientReleaseGas
+						btcParkOrFail(s, SwapStatusFailedInsufficientReleaseGas, reason)
 					}
-					s.LastError = reason
-					s.LastErrorAt = time.Now().UTC()
 				})
 				if d.logger != nil {
 					d.logger.Warn("BTC gas pre-check failed",
@@ -306,6 +334,7 @@ func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 			if s.Status == SwapStatusSigning {
 				s.Status = SwapStatusBridgeTransferPending
 			}
+			s.LastError = "BTC release signatures failed verification — retrying"
 		})
 		return
 	}
@@ -317,6 +346,10 @@ func (d *SigningDriver) signOneBTC(ctx context.Context, sw *Swap) {
 			return
 		}
 		s.DestRawTx = rawTxHex
+		s.ReleaseInputs = btcReleaseInputs(unsigned)
+		// Listed with the bytes, before anything is posted: from here on
+		// this transaction may be on the network.
+		s.DestTxHashes = appendTxHash(s.DestTxHashes, txid)
 		s.Status = SwapStatusBroadcasting
 		// Persist the feerate this attempt pays so the broadcast
 		// driver's confirmation watcher (and the submit-reject handler)
@@ -365,4 +398,115 @@ func parseBTCSig(signature string) (*txassembler.BTCECDSASig, error) {
 		return nil, fmt.Errorf("parse RSV: %w", err)
 	}
 	return &txassembler.BTCECDSASig{R: r, S: s}, nil
+}
+
+// btcSigned reports whether a release transaction was ever signed for the
+// swap. Such a transaction may be on the network even if no broadcast was
+// seen to succeed. LastFeeRate and DestTxHash identify swaps signed before
+// DestTxHashes existed.
+func btcSigned(sw *Swap) bool {
+	return len(sw.DestTxHashes) > 0 || sw.DestTxHash != "" || sw.LastFeeRate > 0
+}
+
+// btcReleaseEntry returns the pool wallet a BTC release spends from. A first
+// release takes the next wallet in rotation. A rebuild must use the wallet
+// and inputs of the release it replaces: anything else would not conflict
+// with the earlier transaction, and both could confirm. When those are not
+// known the swap cannot be re-signed.
+func (d *SigningDriver) btcReleaseEntry(ctx context.Context, sw *Swap) (*ReleasePoolEntry, error) {
+	if !btcSigned(sw) {
+		return d.btcPool.Acquire(ctx, sw.DestinationNetwork)
+	}
+	if len(sw.ReleaseInputs) == 0 {
+		return nil, errors.New("an earlier release was signed and its inputs are not recorded")
+	}
+	for _, e := range d.btcPool.Entries() {
+		if e.WalletID == sw.ReleaseWalletID {
+			return &e, nil
+		}
+	}
+	return nil, fmt.Errorf("release wallet %q of the earlier release is not in the BTC pool", sw.ReleaseWalletID)
+}
+
+// btcSats converts a BTC amount to satoshis. ok is false when the amount is
+// not a positive number of satoshis that fits the 21M BTC supply.
+func btcSats(amount float64) (sats int64, ok bool) {
+	v, err := txassembler.FloatToBaseUnits(amount, 8)
+	if err != nil || !v.IsInt64() || v.Sign() <= 0 || v.Int64() > 21_000_000*100_000_000 {
+		return 0, false
+	}
+	return v.Int64(), true
+}
+
+// btcPinnedInputs returns the inputs a rebuild of sw must spend: those of its
+// latest signed release. Every release of a swap then contains the inputs of
+// its first one, so no two can confirm.
+func btcPinnedInputs(sw *Swap) []txassembler.BTCUTXO {
+	if !btcSigned(sw) {
+		return nil
+	}
+	return btcUTXOs(sw.ReleaseInputs)
+}
+
+func btcUTXOs(in []ReleaseInput) []txassembler.BTCUTXO {
+	out := make([]txassembler.BTCUTXO, len(in))
+	for i, u := range in {
+		out[i] = txassembler.BTCUTXO{TxID: u.TxID, Vout: u.Vout, Value: u.ValueSat}
+	}
+	return out
+}
+
+// btcInFlight are the states in which a swap's signed release may still be
+// broadcast or confirm, so its inputs belong to it.
+var btcInFlight = []SwapStatus{
+	SwapStatusBridgeTransferPending,
+	SwapStatusSigning,
+	SwapStatusBroadcasting,
+	SwapStatusAwaitingConfirmation,
+}
+
+// btcReservedInputs returns the inputs of every in-flight BTC release other
+// than swapID. The UTXO source keeps listing an output until a transaction
+// spending it reaches the mempool, so without this two releases signed in
+// the same window pick the same output.
+func (d *SigningDriver) btcReservedInputs(ctx context.Context, swapID string) ([]txassembler.BTCUTXO, error) {
+	var reserved []txassembler.BTCUTXO
+	for _, status := range btcInFlight {
+		swaps, err := d.store.List(ctx, SwapFilter{Status: status})
+		if err != nil {
+			return nil, err
+		}
+		for _, other := range swaps {
+			if other.ID != swapID {
+				reserved = append(reserved, btcUTXOs(other.ReleaseInputs)...)
+			}
+		}
+	}
+	return reserved, nil
+}
+
+func btcReleaseInputs(unsigned *txassembler.BTCUnsigned) []ReleaseInput {
+	out := make([]ReleaseInput, len(unsigned.Inputs))
+	for i, in := range unsigned.Inputs {
+		out[i] = ReleaseInput{TxID: in.TxID, Vout: in.Vout, ValueSat: in.PrevValue}
+	}
+	return out
+}
+
+// btcParkOrFail ends a BTC release step that cannot proceed. If a release was
+// ever signed for the swap a payment may still confirm, so the swap goes to
+// the confirmation watcher instead of failing; otherwise it takes failStatus.
+func btcParkOrFail(s *Swap, failStatus SwapStatus, reason string) {
+	now := time.Now().UTC()
+	s.LastError = reason
+	s.LastErrorAt = now
+	if !btcSigned(s) {
+		s.Status = failStatus
+		return
+	}
+	s.Status = SwapStatusAwaitingConfirmation
+	s.BroadcastAt = now
+	if n := len(s.DestTxHashes); n > 0 {
+		s.DestTxHash = s.DestTxHashes[n-1]
+	}
 }

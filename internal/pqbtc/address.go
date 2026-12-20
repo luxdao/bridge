@@ -14,7 +14,7 @@ import (
 	"github.com/btcsuite/btcd/btcutil/bech32"
 )
 
-// TaggedHash computes BIP-340/341-style domain-separated SHA-256:
+// TaggedHash computes the BIP-340 tagged hash
 //
 //	SHA256(SHA256(tag) || SHA256(tag) || parts...)
 func TaggedHash(tag string, parts ...[]byte) [32]byte {
@@ -30,16 +30,20 @@ func TaggedHash(tag string, parts ...[]byte) [32]byte {
 	return out
 }
 
-// Leaf represents one post-quantum spend condition in a BIP-360 P2QRH Merkle
-// script tree. Every leaf binds an explicit leaf version (0xC4), a strict-PQ
-// signature scheme ID, and the raw FIPS 204 / FIPS 205 public key.
+// Leaf is one spend condition of a BIP-360 script tree: a leaf version and
+// the script it commits to (the BIP-341 tapleaf).
 type Leaf struct {
 	Version byte
-	Scheme  Scheme
-	PubKey  []byte
+	Script  []byte
 }
 
-// NewLeaf constructs a validated P2QRH spend leaf for a strict-PQ public key.
+// NewTapscriptLeaf returns a BIP-342 tapscript leaf for script.
+func NewTapscriptLeaf(script []byte) Leaf {
+	return Leaf{Version: TapscriptLeafVersion, Script: append([]byte(nil), script...)}
+}
+
+// NewLeaf returns the PQ signature leaf for a strict-PQ public key. Its
+// script is scheme_id || public_key under leaf version PQLeafVersion.
 func NewLeaf(scheme Scheme, pubKey []byte) (Leaf, error) {
 	if err := scheme.Validate(); err != nil {
 		return Leaf{}, err
@@ -48,267 +52,294 @@ func NewLeaf(scheme Scheme, pubKey []byte) (Leaf, error) {
 		return Leaf{}, fmt.Errorf("%w: scheme %s expects %d bytes, got %d",
 			ErrInvalidPublicKey, scheme, scheme.PublicKeySize(), len(pubKey))
 	}
-	pkCopy := make([]byte, len(pubKey))
-	copy(pkCopy, pubKey)
-	return Leaf{
-		Version: P2QRHLeafVersion,
-		Scheme:  scheme,
-		PubKey:  pkCopy,
-	}, nil
+	script := make([]byte, 0, 1+len(pubKey))
+	script = append(script, byte(scheme))
+	script = append(script, pubKey...)
+	return Leaf{Version: PQLeafVersion, Script: script}, nil
 }
 
-// Validate checks that the leaf carries the canonical P2QRH leaf version, a
-// strict-PQ scheme, and an exact-length public key.
+// Validate checks the leaf version is one a control block can encode: even,
+// because the low bit of the control byte is fixed, and not the annex tag
+// (BIP-341).
 func (l Leaf) Validate() error {
-	if l.Version != P2QRHLeafVersion {
-		return fmt.Errorf("%w: unsupported leaf version 0x%02x (expected 0x%02x)",
-			ErrInvalidLeaf, l.Version, P2QRHLeafVersion)
+	if l.Version&0x01 != 0 || l.Version == AnnexTag {
+		return fmt.Errorf("%w: leaf version 0x%02x is not encodable", ErrInvalidLeaf, l.Version)
 	}
-	if err := l.Scheme.Validate(); err != nil {
+	if l.Version == PQLeafVersion {
+		_, _, err := l.PQ()
 		return err
-	}
-	if len(l.PubKey) != l.Scheme.PublicKeySize() {
-		return fmt.Errorf("%w: scheme %s expects %d bytes, got %d",
-			ErrInvalidPublicKey, l.Scheme, l.Scheme.PublicKeySize(), len(l.PubKey))
 	}
 	return nil
 }
 
-// Descriptor encodes the canonical 2-byte leaf descriptor committed on the
-// witness stack: [leaf_version || scheme_id].
-func (l Leaf) Descriptor() ([]byte, error) {
-	if err := l.Validate(); err != nil {
-		return nil, err
+// PQ decodes a PQ signature leaf into its scheme and public key.
+func (l Leaf) PQ() (Scheme, []byte, error) {
+	if l.Version != PQLeafVersion {
+		return SchemeUnspecified, nil, fmt.Errorf("%w: leaf version 0x%02x is not a PQ signature leaf (0x%02x)",
+			ErrInvalidLeaf, l.Version, PQLeafVersion)
 	}
-	return []byte{l.Version, byte(l.Scheme)}, nil
-}
-
-// ParseLeafDescriptor decodes a witness leaf descriptor and validates that it
-// identifies a strict-PQ P2QRH leaf.
-func ParseLeafDescriptor(desc []byte) (byte, Scheme, error) {
-	if len(desc) != 2 {
-		return 0, SchemeUnspecified, fmt.Errorf("%w: descriptor len=%d, expected 2", ErrInvalidLeaf, len(desc))
+	if len(l.Script) < 1 {
+		return SchemeUnspecified, nil, fmt.Errorf("%w: empty PQ leaf script", ErrInvalidLeaf)
 	}
-	ver := desc[0]
-	if ver != P2QRHLeafVersion {
-		return 0, SchemeUnspecified, fmt.Errorf("%w: leaf version 0x%02x (expected 0x%02x)",
-			ErrInvalidLeaf, ver, P2QRHLeafVersion)
-	}
-	scheme := Scheme(desc[1])
+	scheme := Scheme(l.Script[0])
 	if err := scheme.Validate(); err != nil {
-		return 0, SchemeUnspecified, err
+		return SchemeUnspecified, nil, err
 	}
-	return ver, scheme, nil
+	pubKey := l.Script[1:]
+	if len(pubKey) != scheme.PublicKeySize() {
+		return SchemeUnspecified, nil, fmt.Errorf("%w: scheme %s expects %d bytes, got %d",
+			ErrInvalidPublicKey, scheme, scheme.PublicKeySize(), len(pubKey))
+	}
+	return scheme, append([]byte(nil), pubKey...), nil
 }
 
-// Hash computes the 32-byte BIP-360 P2QRH leaf digest:
+// ControlByte is the first byte of this leaf's control block. BIP-360 fixes
+// the low bit to 1 (§Script Validation).
+func (l Leaf) ControlByte() byte {
+	return l.Version | 0x01
+}
+
+// Hash computes the tapleaf hash
 //
-//	TaggedHash("BIP360/P2QRHLeaf", version || scheme || compactSize(len(pk)) || pk)
+//	hash_TapLeaf(version || compact_size(len(script)) || script)
 func (l Leaf) Hash() ([32]byte, error) {
 	if err := l.Validate(); err != nil {
 		return [32]byte{}, err
 	}
-	var cs [9]byte
-	csLen := encodeCompactSize(cs[:], uint64(len(l.PubKey)))
-	return TaggedHash(
-		TagP2QRHLeaf,
-		[]byte{l.Version, byte(l.Scheme)},
-		cs[:csLen],
-		l.PubKey,
-	), nil
+	return tapLeafHash(l.Version, l.Script), nil
 }
 
-// MerkleTree is a BIP-360 P2QRH key-pathless Merkle tree of PQ spend leaves.
-// Unlike BIP-341 Taproot, there is NO internal secp256k1 public key and NO
-// key-path spend: the 32-byte witness program IS the Merkle root directly.
+func tapLeafHash(version byte, script []byte) [32]byte {
+	var cs [9]byte
+	n := encodeCompactSize(cs[:], uint64(len(script)))
+	return TaggedHash(TagTapLeaf, []byte{version}, cs[:n], script)
+}
+
+// tapBranchHash is hash_TapBranch over the two children in lexicographic
+// order, as in BIP-341.
+func tapBranchHash(a, b [32]byte) [32]byte {
+	if bytes.Compare(a[:], b[:]) <= 0 {
+		return TaggedHash(TagTapBranch, a[:], b[:])
+	}
+	return TaggedHash(TagTapBranch, b[:], a[:])
+}
+
+// Node is a script tree node: a leaf, or a branch over two subtrees.
+type Node struct {
+	leaf        *Leaf
+	left, right *Node
+	hash        [32]byte
+}
+
+// LeafNode wraps a leaf as a tree node.
+func LeafNode(l Leaf) (*Node, error) {
+	h, err := l.Hash()
+	if err != nil {
+		return nil, err
+	}
+	c := Leaf{Version: l.Version, Script: append([]byte(nil), l.Script...)}
+	return &Node{leaf: &c, hash: h}, nil
+}
+
+// Branch joins two subtrees.
+func Branch(left, right *Node) (*Node, error) {
+	if left == nil || right == nil {
+		return nil, fmt.Errorf("%w: branch needs two subtrees", ErrInvalidLeaf)
+	}
+	return &Node{left: left, right: right, hash: tapBranchHash(left.hash, right.hash)}, nil
+}
+
+// Hash returns the node's tapleaf or tapbranch hash.
+func (n *Node) Hash() [32]byte { return n.hash }
+
+// MerkleTree is a BIP-360 script tree. The witness program of the output is
+// the tree's Merkle root itself: there is no internal key and no tap tweak.
 type MerkleTree struct {
 	leaves []Leaf
-	hashes [][32]byte
+	paths  [][][32]byte // paths[i]: sibling hashes from leaf i up to the root
 	root   [32]byte
 }
 
-// BuildMerkleTree builds a deterministic balanced binary Merkle tree over one
-// or more P2QRH spend leaves.
+// NewMerkleTree indexes the tree under root. Leaves are numbered left to
+// right, depth first.
+func NewMerkleTree(root *Node) (*MerkleTree, error) {
+	if root == nil {
+		return nil, fmt.Errorf("%w: P2MR requires a script tree with at least one leaf", ErrInvalidLeaf)
+	}
+	t := &MerkleTree{root: root.hash}
+	var walk func(n *Node, above [][32]byte) error
+	walk = func(n *Node, above [][32]byte) error {
+		if n.leaf != nil {
+			if len(above) > MaxMerkleDepth {
+				return fmt.Errorf("%w: merkle depth %d exceeds max %d",
+					ErrInvalidControlBlock, len(above), MaxMerkleDepth)
+			}
+			path := make([][32]byte, len(above))
+			for i := range above {
+				path[i] = above[len(above)-1-i]
+			}
+			t.leaves = append(t.leaves, Leaf{Version: n.leaf.Version, Script: append([]byte(nil), n.leaf.Script...)})
+			t.paths = append(t.paths, path)
+			return nil
+		}
+		if n.left == nil || n.right == nil {
+			return fmt.Errorf("%w: malformed tree node", ErrInvalidLeaf)
+		}
+		l := append(append([][32]byte(nil), above...), n.right.hash)
+		if err := walk(n.left, l); err != nil {
+			return err
+		}
+		r := append(append([][32]byte(nil), above...), n.left.hash)
+		return walk(n.right, r)
+	}
+	if err := walk(root, nil); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// BuildMerkleTree builds a balanced tree over leaves: adjacent nodes are
+// paired level by level and an odd node is carried up unchanged.
 func BuildMerkleTree(leaves ...Leaf) (*MerkleTree, error) {
 	if len(leaves) == 0 {
-		return nil, fmt.Errorf("%w: at least one PQ leaf is required", ErrInvalidLeaf)
+		return nil, fmt.Errorf("%w: P2MR requires a script tree with at least one leaf", ErrInvalidLeaf)
 	}
-	copied := make([]Leaf, len(leaves))
-	hashes := make([][32]byte, len(leaves))
+	level := make([]*Node, len(leaves))
 	for i, lf := range leaves {
-		h, err := lf.Hash()
+		n, err := LeafNode(lf)
 		if err != nil {
 			return nil, fmt.Errorf("leaf[%d]: %w", i, err)
 		}
-		pkCopy := make([]byte, len(lf.PubKey))
-		copy(pkCopy, lf.PubKey)
-		copied[i] = Leaf{Version: lf.Version, Scheme: lf.Scheme, PubKey: pkCopy}
-		hashes[i] = h
+		level[i] = n
 	}
-	root := computeMerkleRoot(hashes)
-	return &MerkleTree{
-		leaves: copied,
-		hashes: hashes,
-		root:   root,
-	}, nil
+	for len(level) > 1 {
+		next := make([]*Node, 0, (len(level)+1)/2)
+		for i := 0; i < len(level); i += 2 {
+			if i+1 == len(level) {
+				next = append(next, level[i])
+				continue
+			}
+			b, err := Branch(level[i], level[i+1])
+			if err != nil {
+				return nil, err
+			}
+			next = append(next, b)
+		}
+		level = next
+	}
+	return NewMerkleTree(level[0])
 }
 
-// Root returns the 32-byte P2QRH witness program commitment.
+// Root returns the 32-byte Merkle root, the P2MR witness program.
 func (t *MerkleTree) Root() [32]byte {
 	return t.root
 }
 
-// Leaves returns a copy of the tree's PQ spend leaves.
+// Leaves returns a copy of the tree's leaves in index order.
 func (t *MerkleTree) Leaves() []Leaf {
 	out := make([]Leaf, len(t.leaves))
 	for i, lf := range t.leaves {
-		pkCopy := make([]byte, len(lf.PubKey))
-		copy(pkCopy, lf.PubKey)
-		out[i] = Leaf{Version: lf.Version, Scheme: lf.Scheme, PubKey: pkCopy}
+		out[i] = Leaf{Version: lf.Version, Script: append([]byte(nil), lf.Script...)}
 	}
 	return out
 }
 
-// ControlBlock builds the P2QRH witness control block for leaves[leafIndex]:
+// ControlBlock builds the control block for leaves[leafIndex]:
 //
-//	control_block = [leaf_version(1B) || sibling_0(32B) || ... || sibling_{d-1}(32B)]
+//	control_byte(1B) || e_0(32B) || ... || e_{m-1}(32B)
 //
-// Notice that there is ZERO 32-byte classical internal pubkey in the control
-// block (unlike BIP-341 Taproot's 33+32*d byte control block).
+// It is 1 + 32*m bytes, against BIP-341's 33 + 32*m, because P2MR has no
+// internal key (§Script Validation).
 func (t *MerkleTree) ControlBlock(leafIndex int) ([]byte, error) {
 	if t == nil || leafIndex < 0 || leafIndex >= len(t.leaves) {
 		return nil, fmt.Errorf("%w: leaf index %d out of range", ErrInvalidControlBlock, leafIndex)
 	}
-	proof := computeMerkleProof(t.hashes, leafIndex)
-	if len(proof) > MaxMerkleDepth {
-		return nil, fmt.Errorf("%w: merkle depth %d exceeds max %d", ErrInvalidControlBlock, len(proof), MaxMerkleDepth)
-	}
-	cb := make([]byte, 1+len(proof)*32)
-	cb[0] = t.leaves[leafIndex].Version
-	for i, sib := range proof {
-		copy(cb[1+i*32:1+(i+1)*32], sib[:])
+	path := t.paths[leafIndex]
+	cb := make([]byte, 1+len(path)*32)
+	cb[0] = t.leaves[leafIndex].ControlByte()
+	for i, sib := range path {
+		copy(cb[1+i*32:], sib[:])
 	}
 	return cb, nil
 }
 
-// SingleLeafControlBlock returns the canonical 1-byte control block for a
-// single-leaf P2QRH commitment (zero Merkle siblings).
-func SingleLeafControlBlock() []byte {
-	return []byte{P2QRHLeafVersion}
+// SingleLeafControlBlock returns the one-byte control block of a tree whose
+// only leaf is l (m = 0).
+func SingleLeafControlBlock(l Leaf) []byte {
+	return []byte{l.ControlByte()}
 }
 
-// VerifyControlBlock recomputes the P2QRH Merkle root from leafHash and
-// controlBlock and verifies constant-time equality with expectedProgram.
-func VerifyControlBlock(leafHash [32]byte, controlBlock []byte, expectedProgram [32]byte) error {
-	if len(controlBlock) < 1 {
-		return fmt.Errorf("%w: empty control block", ErrInvalidControlBlock)
+// VerifyScriptPath runs the BIP-360 commitment check of a script-path spend.
+// It parses controlBlock, takes the leaf version from its first byte,
+// recomputes the Merkle root from script and the path, and compares the
+// result with program. It returns the leaf and its tapleaf hash.
+func VerifyScriptPath(program [P2MRProgramSize]byte, script, controlBlock []byte) (Leaf, [32]byte, error) {
+	var zero [32]byte
+	if len(controlBlock) < 1 || (len(controlBlock)-1)%32 != 0 {
+		return Leaf{}, zero, fmt.Errorf("%w: length %d is not 1 + 32*m", ErrInvalidControlBlock, len(controlBlock))
 	}
-	if controlBlock[0] != P2QRHLeafVersion {
-		return fmt.Errorf("%w: control version 0x%02x (expected 0x%02x)",
-			ErrInvalidControlBlock, controlBlock[0], P2QRHLeafVersion)
+	m := (len(controlBlock) - 1) / 32
+	if m > MaxMerkleDepth {
+		return Leaf{}, zero, fmt.Errorf("%w: merkle depth %d exceeds max %d", ErrInvalidControlBlock, m, MaxMerkleDepth)
 	}
-	rem := len(controlBlock) - 1
-	if rem%32 != 0 {
-		return fmt.Errorf("%w: invalid control block length %d (must be 1 + 32*k)",
-			ErrInvalidControlBlock, len(controlBlock))
+	if controlBlock[0]&0x01 != 1 {
+		return Leaf{}, zero, fmt.Errorf("%w: low bit of control byte 0x%02x must be 1", ErrInvalidControlBlock, controlBlock[0])
 	}
-	depth := rem / 32
-	if depth > MaxMerkleDepth {
-		return fmt.Errorf("%w: merkle depth %d exceeds max %d", ErrInvalidControlBlock, depth, MaxMerkleDepth)
+	leaf := Leaf{Version: controlBlock[0] & 0xfe, Script: append([]byte(nil), script...)}
+	if leaf.Version == AnnexTag {
+		return Leaf{}, zero, fmt.Errorf("%w: leaf version 0x%02x is the annex tag", ErrInvalidControlBlock, leaf.Version)
 	}
-	cur := leafHash
-	for i := 0; i < depth; i++ {
-		var sib [32]byte
-		copy(sib[:], controlBlock[1+i*32:1+(i+1)*32])
-		cur = hashMerkleBranch(cur, sib)
+	leafHash := tapLeafHash(leaf.Version, leaf.Script)
+	k := leafHash
+	for j := 0; j < m; j++ {
+		var e [32]byte
+		copy(e[:], controlBlock[1+32*j:33+32*j])
+		k = tapBranchHash(k, e)
 	}
-	if subtle.ConstantTimeCompare(cur[:], expectedProgram[:]) != 1 {
-		return ErrMerkleProofMismatch
+	if subtle.ConstantTimeCompare(k[:], program[:]) != 1 {
+		return Leaf{}, zero, ErrMerkleProofMismatch
+	}
+	return leaf, leafHash, nil
+}
+
+// VerifyControlBlock checks that controlBlock commits leaf into program.
+func VerifyControlBlock(leaf Leaf, controlBlock []byte, program [P2MRProgramSize]byte) error {
+	if err := leaf.Validate(); err != nil {
+		return err
+	}
+	got, _, err := VerifyScriptPath(program, leaf.Script, controlBlock)
+	if err != nil {
+		return err
+	}
+	if got.Version != leaf.Version {
+		return fmt.Errorf("%w: control byte 0x%02x does not encode leaf version 0x%02x",
+			ErrInvalidControlBlock, controlBlock[0], leaf.Version)
 	}
 	return nil
 }
 
-func hashMerkleBranch(a, b [32]byte) [32]byte {
-	// Lexicographically sorted pair prevents second-preimage / left-right ambiguity
-	// (matching BIP-341 TapBranch canonical ordering).
-	if bytes.Compare(a[:], b[:]) <= 0 {
-		return TaggedHash(TagP2QRHBranch, a[:], b[:])
-	}
-	return TaggedHash(TagP2QRHBranch, b[:], a[:])
-}
-
-func computeMerkleRoot(level [][32]byte) [32]byte {
-	if len(level) == 1 {
-		return level[0]
-	}
-	cur := make([][32]byte, len(level))
-	copy(cur, level)
-	for len(cur) > 1 {
-		next := make([][32]byte, 0, (len(cur)+1)/2)
-		for i := 0; i < len(cur); i += 2 {
-			if i+1 < len(cur) {
-				next = append(next, hashMerkleBranch(cur[i], cur[i+1]))
-			} else {
-				// Promote odd node directly (no duplicate-leaf malleability).
-				next = append(next, cur[i])
-			}
-		}
-		cur = next
-	}
-	return cur[0]
-}
-
-func computeMerkleProof(level [][32]byte, index int) [][32]byte {
-	if len(level) <= 1 {
-		return nil
-	}
-	cur := make([][32]byte, len(level))
-	copy(cur, level)
-	idx := index
-	var proof [][32]byte
-	for len(cur) > 1 {
-		next := make([][32]byte, 0, (len(cur)+1)/2)
-		for i := 0; i < len(cur); i += 2 {
-			if i+1 < len(cur) {
-				if idx == i {
-					proof = append(proof, cur[i+1])
-				} else if idx == i+1 {
-					proof = append(proof, cur[i])
-				}
-				next = append(next, hashMerkleBranch(cur[i], cur[i+1]))
-			} else {
-				next = append(next, cur[i])
-			}
-		}
-		idx /= 2
-		cur = next
-	}
-	return proof
-}
-
-// Address represents a canonical BIP-360 P2QRH Bech32m witness v3 address
-// (`bc1r...` mainnet, `tb1r...` testnet/signet, `bcrt1r...` regtest).
+// Address is a BIP-360 P2MR address: Bech32m, witness version 2
+// (`bc1z...` mainnet, `tb1z...` testnet and signet, `bcrt1z...` regtest).
 type Address struct {
 	Network Network
 	Version byte
-	Program [P2QRHProgramSize]byte
+	Program [P2MRProgramSize]byte
 }
 
-// NewP2QRHAddress creates a BIP-360 witness v3 P2QRH address for a 32-byte
-// witness commitment program.
-func NewP2QRHAddress(net Network, program [P2QRHProgramSize]byte) (*Address, error) {
+// NewP2MRAddress creates the P2MR address of a script tree Merkle root.
+func NewP2MRAddress(net Network, program [P2MRProgramSize]byte) (*Address, error) {
 	if _, err := net.HRP(); err != nil {
 		return nil, err
 	}
 	return &Address{
 		Network: net,
-		Version: P2QRHWitnessVersion,
+		Version: P2MRWitnessVersion,
 		Program: program,
 	}, nil
 }
 
-// AddressFromPubKey derives a single-leaf BIP-360 P2QRH address from a strict-PQ
-// public key (Pulsar ML-DSA-65/87 or Magnetar SLH-DSA-192s/192f/256s).
+// AddressFromPubKey derives the P2MR address whose tree is the single PQ
+// signature leaf of pubKey.
 func AddressFromPubKey(net Network, scheme Scheme, pubKey []byte) (*Address, error) {
 	leaf, err := NewLeaf(scheme, pubKey)
 	if err != nil {
@@ -318,121 +349,150 @@ func AddressFromPubKey(net Network, scheme Scheme, pubKey []byte) (*Address, err
 	if err != nil {
 		return nil, err
 	}
-	return NewP2QRHAddress(net, h)
+	return NewP2MRAddress(net, h)
 }
 
-// AddressFromTree derives a multi-leaf BIP-360 P2QRH address committing to a
-// Merkle tree of PQ spend conditions (e.g. Pulsar primary + Magnetar recovery).
+// AddressFromTree derives the P2MR address committing to tree.
 func AddressFromTree(net Network, tree *MerkleTree) (*Address, error) {
 	if tree == nil {
 		return nil, fmt.Errorf("%w: nil Merkle tree", ErrInvalidLeaf)
 	}
-	return NewP2QRHAddress(net, tree.Root())
+	return NewP2MRAddress(net, tree.Root())
 }
 
-// Encode serializes the P2QRH address using BIP-350 Bech32m with witness
-// version 3 (`bc1r...` / `tb1r...` / `bcrt1r...`).
+// Encode serializes the address as BIP-350 Bech32m with witness version 2.
 func (a *Address) Encode() (string, error) {
 	if a == nil {
 		return "", fmt.Errorf("%w: nil address", ErrInvalidBech32Encoding)
 	}
-	if a.Version != P2QRHWitnessVersion {
+	if a.Version != P2MRWitnessVersion {
 		return "", fmt.Errorf("%w: got v%d", ErrInvalidWitnessVersion, a.Version)
 	}
 	hrp, err := a.Network.HRP()
 	if err != nil {
 		return "", err
 	}
-	conv, err := bech32.ConvertBits(a.Program[:], 8, 5, true)
+	return encodeSegwit(hrp, a.Version, a.Program[:])
+}
+
+func encodeSegwit(hrp string, version byte, program []byte) (string, error) {
+	conv, err := bech32.ConvertBits(program, 8, 5, true)
 	if err != nil {
 		return "", fmt.Errorf("%w: convert 8->5 bits: %v", ErrInvalidBech32Encoding, err)
 	}
 	data := make([]byte, 0, 1+len(conv))
-	data = append(data, a.Version)
+	data = append(data, version)
 	data = append(data, conv...)
-	encoded, err := bech32.EncodeM(hrp, data)
+	var encoded string
+	if version == 0 {
+		encoded, err = bech32.Encode(hrp, data)
+	} else {
+		encoded, err = bech32.EncodeM(hrp, data)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalidBech32Encoding, err)
 	}
 	return encoded, nil
 }
 
-// ScriptPubKey returns the canonical 34-byte BIP-360 P2QRH locking script:
+// ScriptPubKey returns the 34-byte P2MR locking script
 //
-//	OP_3 (0x53) || OP_DATA_32 (0x20) || program[32]
+//	OP_2 OP_PUSHBYTES_32 <root>
 func (a *Address) ScriptPubKey() []byte {
-	return BuildP2QRHScriptPubKey(a.Program)
+	return BuildP2MRScriptPubKey(a.Program)
 }
 
-// BuildP2QRHScriptPubKey encodes a 32-byte witness commitment as the 34-byte
-// witness v3 ScriptPubKey: OP_3 (0x53) || OP_DATA_32 (0x20) || program[32].
-func BuildP2QRHScriptPubKey(program [P2QRHProgramSize]byte) []byte {
-	script := make([]byte, P2QRHScriptPubKeySize)
-	script[0] = P2QRHOpVersion
-	script[1] = P2QRHProgramSize
+// BuildP2MRScriptPubKey encodes a Merkle root as a P2MR scriptPubKey.
+func BuildP2MRScriptPubKey(program [P2MRProgramSize]byte) []byte {
+	script := make([]byte, P2MRScriptPubKeySize)
+	script[0] = P2MROpVersion
+	script[1] = P2MRProgramSize
 	copy(script[2:], program[:])
 	return script
 }
 
-// DecodeAddress parses and strictly validates a BIP-360 P2QRH Bech32m address.
-// Classical legacy Base58, SegWit v0 (Bech32 `bc1q...`), and Taproot v1
-// (`bc1p...`, which exposes a classical secp256k1 key-path spend) are rejected
-// with typed errors.
+// DecodeAddress parses a P2MR address and nothing else. Legacy Base58,
+// SegWit v0 and Taproot addresses are rejected with typed errors; use
+// DecodeDestination to accept every output type a release may pay.
 func DecodeAddress(addr string) (*Address, error) {
 	trimmed := strings.TrimSpace(addr)
 	if trimmed == "" {
 		return nil, fmt.Errorf("%w: empty address", ErrInvalidBech32Encoding)
 	}
-	// Reject legacy Base58Check P2PKH / P2SH explicitly before Bech32 decode.
-	if strings.HasPrefix(trimmed, "1") || strings.HasPrefix(trimmed, "3") ||
-		strings.HasPrefix(trimmed, "m") || strings.HasPrefix(trimmed, "n") || strings.HasPrefix(trimmed, "2") {
+	if !strings.Contains(trimmed, "1") || isBase58Address(trimmed) {
 		return nil, fmt.Errorf("%w: legacy Base58 address %q", ErrClassicalScriptRejected, trimmed)
 	}
-
-	hrp, data, encVer, err := bech32.DecodeGeneric(trimmed)
+	hrp, version, program, err := decodeSegwit(trimmed)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidBech32Encoding, err)
+		return nil, err
 	}
 	net, err := NetworkFromHRP(hrp)
 	if err != nil {
 		return nil, err
 	}
-	if len(data) < 1 {
-		return nil, fmt.Errorf("%w: missing witness version", ErrInvalidBech32Encoding)
-	}
-
-	witVer := data[0]
-	switch witVer {
+	switch version {
 	case 0:
 		return nil, fmt.Errorf("%w: SegWit v0 (P2WPKH/P2WSH) address rejected", ErrClassicalScriptRejected)
 	case 1:
 		return nil, fmt.Errorf("%w: Taproot v1 (P2TR) has classical secp256k1 key-path spend", ErrClassicalKeyPathForbidden)
-	case P2QRHWitnessVersion:
-		// Witness v3 MUST use BIP-350 Bech32m checksum.
-		if encVer != bech32.VersionM {
-			return nil, fmt.Errorf("%w: witness v3 MUST use Bech32m checksum", ErrInvalidBech32Encoding)
-		}
+	case P2MRWitnessVersion:
 	default:
-		return nil, fmt.Errorf("%w: witness version %d", ErrInvalidWitnessVersion, witVer)
+		return nil, fmt.Errorf("%w: witness version %d", ErrInvalidWitnessVersion, version)
 	}
-
-	progBytes, err := bech32.ConvertBits(data[1:], 5, 8, false)
-	if err != nil {
-		return nil, fmt.Errorf("%w: convert 5->8 bits: %v", ErrInvalidBech32Encoding, err)
+	// BIP-360 applies only to 32-byte version 2 programs; any other length is
+	// not P2MR.
+	if len(program) != P2MRProgramSize {
+		return nil, fmt.Errorf("%w: got %d bytes", ErrInvalidProgramLength, len(program))
 	}
-	if len(progBytes) != P2QRHProgramSize {
-		return nil, fmt.Errorf("%w: got %d bytes", ErrInvalidProgramLength, len(progBytes))
-	}
-	var prog [P2QRHProgramSize]byte
-	copy(prog[:], progBytes)
-	return &Address{
-		Network: net,
-		Version: witVer,
-		Program: prog,
-	}, nil
+	var prog [P2MRProgramSize]byte
+	copy(prog[:], program)
+	return &Address{Network: net, Version: version, Program: prog}, nil
 }
 
-// DecodeAddressForNetwork decodes addr and asserts that it belongs to expectedNet.
+// isBase58Address reports whether s can only be a Base58Check address: it has
+// no Bech32 separator after a known HRP.
+func isBase58Address(s string) bool {
+	low := strings.ToLower(s)
+	for _, hrp := range []string{"bcrt1", "bc1", "tb1"} {
+		if strings.HasPrefix(low, hrp) {
+			return false
+		}
+	}
+	return true
+}
+
+// decodeSegwit decodes a BIP-173 / BIP-350 SegWit address into its HRP,
+// witness version and program. It enforces the checksum each version
+// requires (Bech32 for v0, Bech32m for v1+) and the BIP-141 program bounds.
+func decodeSegwit(addr string) (hrp string, version byte, program []byte, err error) {
+	hrp, data, enc, err := bech32.DecodeGeneric(addr)
+	if err != nil {
+		return "", 0, nil, fmt.Errorf("%w: %v", ErrInvalidBech32Encoding, err)
+	}
+	if len(data) < 1 {
+		return "", 0, nil, fmt.Errorf("%w: missing witness version", ErrInvalidBech32Encoding)
+	}
+	version = data[0]
+	if version > 16 {
+		return "", 0, nil, fmt.Errorf("%w: witness version %d", ErrInvalidWitnessVersion, version)
+	}
+	if version == 0 && enc != bech32.Version0 {
+		return "", 0, nil, fmt.Errorf("%w: witness v0 must use the Bech32 checksum", ErrInvalidBech32Encoding)
+	}
+	if version != 0 && enc != bech32.VersionM {
+		return "", 0, nil, fmt.Errorf("%w: witness v%d must use the Bech32m checksum", ErrInvalidBech32Encoding, version)
+	}
+	program, err = bech32.ConvertBits(data[1:], 5, 8, false)
+	if err != nil {
+		return "", 0, nil, fmt.Errorf("%w: convert 5->8 bits: %v", ErrInvalidBech32Encoding, err)
+	}
+	if len(program) < 2 || len(program) > 40 {
+		return "", 0, nil, fmt.Errorf("%w: got %d bytes", ErrInvalidProgramLength, len(program))
+	}
+	return strings.ToLower(hrp), version, program, nil
+}
+
+// DecodeAddressForNetwork decodes a P2MR address and asserts its network.
 func DecodeAddressForNetwork(addr string, expectedNet Network) (*Address, error) {
 	parsed, err := DecodeAddress(addr)
 	if err != nil {
@@ -444,52 +504,34 @@ func DecodeAddressForNetwork(addr string, expectedNet Network) (*Address, error)
 	return parsed, nil
 }
 
-// ParseP2QRHScriptPubKey validates that pkScript is a strict BIP-360 P2QRH
-// witness v3 locking script (`OP_3 OP_DATA_32 <32B>`) and extracts the 32-byte
-// witness program. Classical scripts (P2TR, P2WPKH, P2WSH, P2PKH, P2SH) are
-// explicitly identified and rejected.
-func ParseP2QRHScriptPubKey(pkScript []byte) ([P2QRHProgramSize]byte, error) {
-	var zero [P2QRHProgramSize]byte
-	if len(pkScript) == 0 {
-		return zero, fmt.Errorf("%w: empty scriptPubKey", ErrClassicalScriptRejected)
-	}
-	// Detect and reject Taproot P2TR (OP_1 0x20 <32B>) specifically for its
-	// quantum-vulnerable secp256k1 key-path spend.
-	if len(pkScript) == 34 && pkScript[0] == 0x51 && pkScript[1] == 0x20 {
+// ParseP2MRScriptPubKey extracts the Merkle root from a P2MR scriptPubKey
+// (`OP_2 OP_PUSHBYTES_32 <32B>`). Classical scripts are identified and
+// rejected with typed errors.
+func ParseP2MRScriptPubKey(pkScript []byte) ([P2MRProgramSize]byte, error) {
+	var zero [P2MRProgramSize]byte
+	switch ClassifyScript(pkScript) {
+	case KindP2MR:
+		var prog [P2MRProgramSize]byte
+		copy(prog[:], pkScript[2:])
+		return prog, nil
+	case KindP2TR:
 		return zero, fmt.Errorf("%w: P2TR scriptPubKey (OP_1) exposes classical secp256k1 key-path", ErrClassicalKeyPathForbidden)
-	}
-	// Detect classical SegWit v0 (P2WPKH / P2WSH), P2PKH, P2SH.
-	if IsClassicalScript(pkScript) {
-		return zero, fmt.Errorf("%w: classical scriptPubKey (len=%d, op0=0x%02x)",
-			ErrClassicalScriptRejected, len(pkScript), pkScript[0])
-	}
-	if len(pkScript) != P2QRHScriptPubKeySize || pkScript[0] != P2QRHOpVersion || pkScript[1] != P2QRHProgramSize {
-		return zero, fmt.Errorf("%w: expected OP_3 OP_DATA_32 <32B>, got len=%d op0=0x%02x",
+	case KindP2PK, KindP2PKH, KindP2SH, KindP2WPKH, KindP2WSH:
+		return zero, fmt.Errorf("%w: classical scriptPubKey (len=%d)", ErrClassicalScriptRejected, len(pkScript))
+	default:
+		if len(pkScript) == 0 {
+			return zero, fmt.Errorf("%w: empty scriptPubKey", ErrClassicalScriptRejected)
+		}
+		return zero, fmt.Errorf("%w: expected OP_2 OP_PUSHBYTES_32 <32B>, got len=%d op0=0x%02x",
 			ErrInvalidWitnessVersion, len(pkScript), pkScript[0])
 	}
-	var prog [P2QRHProgramSize]byte
-	copy(prog[:], pkScript[2:])
-	return prog, nil
 }
 
-// IsClassicalScript reports whether pkScript matches any classical (non-PQ)
-// standard Bitcoin script template: P2WPKH, P2WSH, P2TR, P2PKH, or P2SH.
+// IsClassicalScript reports whether pkScript is a standard output secured by
+// a classical signature: P2PK, P2PKH, P2SH, P2WPKH, P2WSH or P2TR.
 func IsClassicalScript(pkScript []byte) bool {
-	switch {
-	// P2WPKH: OP_0 OP_DATA_20 <20B>
-	case len(pkScript) == 22 && pkScript[0] == 0x00 && pkScript[1] == 0x14:
-		return true
-	// P2WSH: OP_0 OP_DATA_32 <32B>
-	case len(pkScript) == 34 && pkScript[0] == 0x00 && pkScript[1] == 0x20:
-		return true
-	// P2TR: OP_1 OP_DATA_32 <32B>
-	case len(pkScript) == 34 && pkScript[0] == 0x51 && pkScript[1] == 0x20:
-		return true
-	// P2PKH: OP_DUP OP_HASH160 OP_DATA_20 <20B> OP_EQUALVERIFY OP_CHECKSIG
-	case len(pkScript) == 25 && pkScript[0] == 0x76 && pkScript[1] == 0xa9 && pkScript[2] == 0x14 && pkScript[23] == 0x88 && pkScript[24] == 0xac:
-		return true
-	// P2SH: OP_HASH160 OP_DATA_20 <20B> OP_EQUAL
-	case len(pkScript) == 23 && pkScript[0] == 0xa9 && pkScript[1] == 0x14 && pkScript[22] == 0x87:
+	switch ClassifyScript(pkScript) {
+	case KindP2PK, KindP2PKH, KindP2SH, KindP2WPKH, KindP2WSH, KindP2TR:
 		return true
 	default:
 		return false

@@ -554,6 +554,27 @@ func (d *SigningDriver) signOne(ctx context.Context, sw *Swap) {
 		return
 	}
 
+	// A swap with no quoted amount has nothing to pay. A sale settlement is
+	// the exception: the sale contract is credited with the deposit and
+	// prices it itself.
+	if !(releaseAmount(sw) > 0) && !isSaleContractSettlement(d.assembler, sw) {
+		d.refuse(ctx, sw, "No quoted amount is recorded for this swap, so nothing was paid out.")
+		return
+	}
+	// A swap stored before create refused unregistered assets can name a
+	// source the deposit check read as the network's native coin, or a
+	// destination a signer would pay as one. Neither is paid.
+	if d.assembler != nil && d.assembler.Tokens != nil {
+		if _, ok := d.assembler.Tokens.Lookup(sw.SourceNetwork, sw.SourceAsset); !ok {
+			d.refuse(ctx, sw, fmt.Sprintf("%s is not an asset the bridge reads on %s, so nothing was paid out.", sw.SourceAsset, sw.SourceNetwork))
+			return
+		}
+		if _, ok := d.assembler.Tokens.Lookup(sw.DestinationNetwork, sw.DestinationAsset); !ok {
+			d.refuse(ctx, sw, fmt.Sprintf("%s is not an asset the bridge pays on %s, so nothing was paid out.", sw.DestinationAsset, sw.DestinationNetwork))
+			return
+		}
+	}
+
 	// Dispatch by destination network's family. BTC swaps run a
 	// per-input loop that the EVM single-sighash flow doesn't need;
 	// keeping them in separate functions stops the EVM path from
@@ -772,7 +793,7 @@ func (d *SigningDriver) signOne(ctx context.Context, sw *Swap) {
 			})
 			return
 		}
-		amountNano := tonAmountToNano(sw.Amount)
+		amountNano := tonAmountToNano(releaseAmount(sw))
 		spec := txassembler.TONSpec{
 			Network:            sw.DestinationNetwork,
 			SourcePubKey:       pubkey,
@@ -837,6 +858,18 @@ func (d *SigningDriver) signOne(ctx context.Context, sw *Swap) {
 					"swap_id", sw.ID,
 					"err", aerr,
 				)
+			}
+			// An asset the registry cannot name will not resolve on a
+			// retry. Nothing is signed; an operator returns the deposit.
+			if errors.Is(aerr, txassembler.ErrUnknownAsset) {
+				_, _ = d.store.Patch(ctx, sw.ID, func(s *Swap) {
+					if s.Status == SwapStatusSigning {
+						s.Status = SwapStatusFailed
+					}
+					s.LastError = fmt.Sprintf("%s is not an asset the bridge pays on %s, so nothing was paid out.", s.DestinationAsset, s.DestinationNetwork)
+					s.LastErrorAt = time.Now().UTC()
+				})
+				return
 			}
 			// Roll back — the swap is still deposit-confirmed; the
 			// next tick will retry. (Often this means a transient
@@ -1089,7 +1122,7 @@ func (d *SigningDriver) signOneSOL(ctx context.Context, sw *Swap, walletID, send
 			decimals = info.Decimals
 		}
 	}
-	lamports, err := txassembler.LamportsFromFloat(sw.Amount, decimals)
+	lamports, err := txassembler.LamportsFromFloat(releaseAmount(sw), decimals)
 	if err != nil {
 		d.failures.Add(1)
 		if d.logger != nil {
@@ -1411,24 +1444,31 @@ func resolveReleaseSigning(sw *Swap) (walletID, address string) {
 	return extractWalletID(sw.DepositAddress), extractDepositAddress(sw.DepositAddress)
 }
 
-// releaseAmount picks the destination-asset amount the release tx
-// should carry. Prefers the quote-snapshot ReceiveAmount (added
-// 2026-05 alongside the release-wallet split — see swap_store.go
-// docs) which is what the user was promised at swap-create time.
-// Falls back to the raw input amount only when ReceiveAmount is zero
-// — i.e. legacy swap rows created before the snapshot was wired, or
-// swaps created against a bridge running without a quote engine.
-//
-// The fallback is a safety net for in-flight legacy rows. New swaps
-// always have ReceiveAmount populated (swapsCreateNative now fails
-// loudly if pricing isn't available), so the fallback path should
-// rarely fire after the migration.
-func releaseAmount(sw *Swap) float64 {
-	if sw.ReceiveAmount > 0 {
-		return sw.ReceiveAmount
-	}
-	return sw.Amount
+// refuse fails a swap that will not be paid, before anything is signed for
+// it. The refund driver only returns deposits of releases that ran out of gas,
+// so the deposit stays at its address until an operator returns it. A Bitcoin
+// swap that signed an earlier release is parked instead of failed.
+func (d *SigningDriver) refuse(ctx context.Context, sw *Swap, reason string) {
+	d.failures.Add(1)
+	_, _ = d.store.Patch(ctx, sw.ID, func(s *Swap) {
+		if s.Status != SwapStatusBridgeTransferPending {
+			return
+		}
+		if isBTCNetwork(s.DestinationNetwork) {
+			btcParkOrFail(s, SwapStatusFailed, reason)
+			return
+		}
+		s.Status = SwapStatusFailed
+		s.LastError = reason
+		s.LastErrorAt = time.Now().UTC()
+	})
 }
+
+// releaseAmount is what a release pays: the amount of the destination asset
+// the swap was quoted at create. Zero means no quote was recorded. Such a swap
+// is failed before signing (signOne); it is never paid the deposited number of
+// units in the destination asset, which for 1 USDC to BTC is 1 BTC.
+func releaseAmount(sw *Swap) float64 { return sw.ReceiveAmount }
 
 // extractWalletID pulls the wallet-id half from the "wallet_name###address"
 // envelope mchain returns. Returns "" when the envelope marker is missing
@@ -1608,7 +1648,7 @@ func (d *SigningDriver) signOneXRP(ctx context.Context, sw *Swap, walletID, send
 		SenderAddress:      senderAddr,
 		SenderPubKeyHex:    poolEntry.ECDSAPubKey,
 		DestinationAddress: sw.DestinationAddress,
-		AmountXRP:          sw.Amount,
+		AmountXRP:          releaseAmount(sw),
 		DestinationTag:     sw.DestinationTag,
 	})
 	if aerr != nil {

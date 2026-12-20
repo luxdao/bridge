@@ -47,6 +47,16 @@ func TestConfigureHanzoSaleFromEnv_AndGasPrecheckOnlyRequiresGas(t *testing.T) {
 	// Swap quotes 4000 AI for 2000 LUX deposit, while release wallet holds ONLY 0.01 AI
 	// (1e16 wei), which easily covers gasLimit*gasPrice (500,000 * 1 gwei = 5e14 wei)
 	// and would have failed if ReceiveAmount (4000 AI = 4e21 wei) were required!
+	//
+	// The sale contract is credited with the deposit and prices it, so a
+	// sale swap stored without a quote settles the same way.
+	for _, quoted := range []float64{4000, 0} {
+		saleSettles(t, asm, quoted)
+	}
+}
+
+func saleSettles(t *testing.T, asm *txassembler.Assembler, quoted float64) {
+	t.Helper()
 	store := NewInMemoryStore()
 	signer := newFakeSigner()
 	probe := newFakeProbe()
@@ -59,7 +69,7 @@ func TestConfigureHanzoSaleFromEnv_AndGasPrecheckOnlyRequiresGas(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             2000,
-		ReceiveAmount:      4000,
+		ReceiveAmount:      quoted,
 		SourceNetwork:      "LUX_TESTNET",
 		SourceAsset:        "LUX",
 		DestinationNetwork: "HANZO_TESTNET",

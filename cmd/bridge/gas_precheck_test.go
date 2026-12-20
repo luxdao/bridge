@@ -73,6 +73,7 @@ func TestGasPrecheck_InsufficientBalance_ShortCircuits(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             0.001,
+		ReceiveAmount:      0.001,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -134,6 +135,7 @@ func TestGasPrecheck_SufficientBalance_ProceedsToSign(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             0.001,
+		ReceiveAmount:      0.001,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",
@@ -183,6 +185,7 @@ func TestGasPrecheck_ProbeErrorDoesNotBlock(t *testing.T) {
 	sw := &Swap{
 		Status:             SwapStatusBridgeTransferPending,
 		Amount:             0.001,
+		ReceiveAmount:      0.001,
 		SourceNetwork:      "ETHEREUM_SEPOLIA",
 		SourceAsset:        "ETH",
 		DestinationNetwork: "LUX_TESTNET",

@@ -73,8 +73,8 @@ func (e *ExternalSignerFunc) Sign(sighash [32]byte, net Network) ([]byte, error)
 	return e.signFn(sighash, net)
 }
 
-// PulsarSigner signs BIP-360 PQ Bitcoin sighashes with FIPS 204 ML-DSA-65 or
-// ML-DSA-87 via github.com/luxfi/pulsar/pkg/pulsar. Because Pulsar satisfies
+// PulsarSigner signs P2MR sighashes with FIPS 204 ML-DSA-65 or ML-DSA-87 via
+// lux.network/pulsar. Because Pulsar satisfies
 // NIST MPTC Class N1 output interchangeability, signatures produced by a t-of-n
 // Pulsar threshold MPC quorum verify identically through VerifySignature.
 type PulsarSigner struct {
@@ -146,8 +146,8 @@ func (s *PulsarSigner) Sign(sighash [32]byte, net Network) ([]byte, error) {
 	return sig.Bytes, nil
 }
 
-// MagnetarSigner signs BIP-360 PQ Bitcoin sighashes with FIPS 205 SLH-DSA
-// (SHAKE-192s / SHAKE-192f / SHAKE-256s) via github.com/luxfi/magnetar.
+// MagnetarSigner signs P2MR sighashes with FIPS 205 SLH-DSA (SHAKE-192s /
+// SHAKE-192f / SHAKE-256s) via lux.network/magnetar.
 type MagnetarSigner struct {
 	scheme Scheme
 	params *magnetar.Params
@@ -220,7 +220,7 @@ func (s *MagnetarSigner) Sign(sighash [32]byte, net Network) ([]byte, error) {
 }
 
 // VerifySignature verifies a FIPS 204 (Pulsar ML-DSA) or FIPS 205 (Magnetar
-// SLH-DSA) signature over a 32-byte BIP-360 PQ sighash using the network domain
+// SLH-DSA) signature over a 32-byte P2MR sighash using the network domain
 // context. Any non-PQ or unknown scheme is rejected.
 func VerifySignature(scheme Scheme, pubKey []byte, sighash [32]byte, net Network, sigBytes []byte) error {
 	if err := scheme.Validate(); err != nil {

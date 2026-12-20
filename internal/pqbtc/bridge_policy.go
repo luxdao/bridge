@@ -4,6 +4,7 @@
 package pqbtc
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -16,69 +17,112 @@ import (
 // Magnetar SLH-DSA-256s.
 const DefaultHighValueCapSat int64 = 1_000_000_000
 
-// BridgeValidator unconditionally enforces strict post-quantum BIP-360 P2QRH
-// deposit, mint, and burn validation for Lux (LBTC/qBTC), Hanzo (qBTC), and
-// Zoo (ZBTC/qBTC).
+// BridgeValidator validates PQ-BTC deposits, mint attestations and burn
+// releases for Lux (LBTC/qBTC), Hanzo (qBTC) and Zoo (ZBTC/qBTC).
 //
-// Strict PQ (BIP-360 P2QRH + Pulsar ML-DSA-65/87 + Magnetar SLH-DSA) is the
-// unconditional default across devnet, testnet, and mainnet — there is no
-// "permissive profile" or classical downgrade mode. Legacy external Bitcoin L1
-// swap-ins (prior to Bitcoin L1 activating BIP-360) enter strictly through the
-// explicit opt-in ExternalL1IngressSettlement adapter and settle into 100% PQ
-// native qBTC / LBTC / ZBTC attested by Pulsar / Magnetar.
+// Custody is a P2MR output whose script tree is one PQ signature leaf of a
+// pinned committee key. Rules decides whether the chain enforces that leaf:
+// where it does not, deposit and release validation fail with ErrNotEnforced
+// and Bitcoin L1 BTC enters only through ExternalL1IngressSettlement.
+//
+// Every attestation is checked against the key pinned for its own scheme. A
+// scheme with no pinned key is refused, so presenting a different scheme
+// never substitutes a different key.
 type BridgeValidator struct {
-	Network          Network
-	HighValueCapSat  int64
-	AllowedAssets    map[string]struct{}
-	PinnedCustodyKey []byte
-	PinnedScheme     Scheme
+	Network         Network
+	Rules           Rules
+	HighValueCapSat int64
+	AllowedAssets   map[string]struct{}
+
+	pinned map[Scheme][]byte
 }
 
-// NewBridgeValidator constructs a strict-PQ bridge validator pinned to a
-// Pulsar ML-DSA or Magnetar SLH-DSA custody committee key.
-func NewBridgeValidator(net Network, pinnedScheme Scheme, pinnedPubKey []byte, highValueCapSat int64) (*BridgeValidator, error) {
+// NewBridgeValidator constructs a validator with one pinned custody committee
+// key. Pin adds further schemes, such as the Category 5 key high-value
+// attestations require.
+func NewBridgeValidator(net Network, rules Rules, pinnedScheme Scheme, pinnedPubKey []byte, highValueCapSat int64) (*BridgeValidator, error) {
 	if _, err := net.HRP(); err != nil {
 		return nil, err
-	}
-	if err := pinnedScheme.Validate(); err != nil {
-		return nil, err
-	}
-	if len(pinnedPubKey) != pinnedScheme.PublicKeySize() {
-		return nil, fmt.Errorf("%w: pinned custody key len=%d, want %d",
-			ErrInvalidPublicKey, len(pinnedPubKey), pinnedScheme.PublicKeySize())
 	}
 	if highValueCapSat <= 0 {
 		highValueCapSat = DefaultHighValueCapSat
 	}
-	pkCopy := make([]byte, len(pinnedPubKey))
-	copy(pkCopy, pinnedPubKey)
-	return &BridgeValidator{
+	v := &BridgeValidator{
 		Network:         net,
+		Rules:           rules,
 		HighValueCapSat: highValueCapSat,
 		AllowedAssets: map[string]struct{}{
 			"QBTC": {},
 			"LBTC": {},
 			"ZBTC": {},
 		},
-		PinnedCustodyKey: pkCopy,
-		PinnedScheme:     pinnedScheme,
-	}, nil
+		pinned: map[Scheme][]byte{},
+	}
+	if err := v.Pin(pinnedScheme, pinnedPubKey); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// Pin sets the custody committee key for scheme.
+func (v *BridgeValidator) Pin(scheme Scheme, pubKey []byte) error {
+	if err := scheme.Validate(); err != nil {
+		return err
+	}
+	if len(pubKey) != scheme.PublicKeySize() {
+		return fmt.Errorf("%w: pinned custody key len=%d, want %d",
+			ErrInvalidPublicKey, len(pubKey), scheme.PublicKeySize())
+	}
+	v.pinned[scheme] = append([]byte(nil), pubKey...)
+	return nil
+}
+
+// checkPinned reports whether pubKey is the committee key pinned for scheme.
+func (v *BridgeValidator) checkPinned(scheme Scheme, pubKey []byte) error {
+	want, ok := v.pinned[scheme]
+	if !ok {
+		return fmt.Errorf("%w: no custody key pinned for scheme %s", ErrStrictPQPolicyViolation, scheme)
+	}
+	if !bytes.Equal(pubKey, want) {
+		return fmt.Errorf("%w: custody pubkey does not match pinned committee key", ErrStrictPQPolicyViolation)
+	}
+	return nil
+}
+
+// checkCustodyAddress reports whether addr is the P2MR address of a pinned
+// custody key and the chain enforces its leaf.
+func (v *BridgeValidator) checkCustodyAddress(addr *Address) error {
+	for scheme, key := range v.pinned {
+		leaf, err := NewLeaf(scheme, key)
+		if err != nil {
+			return err
+		}
+		tree, err := BuildMerkleTree(leaf)
+		if err != nil {
+			return err
+		}
+		if tree.Root() == addr.Program {
+			return v.Rules.CheckTree(tree)
+		}
+	}
+	return fmt.Errorf("%w: address is not a pinned custody address", ErrStrictPQPolicyViolation)
 }
 
 // DepositValidationRequest represents an inbound native PQ-BTC deposit to be
 // minted as qBTC / LBTC / ZBTC on Lux, Hanzo, or Zoo.
 type DepositValidationRequest struct {
 	Asset          string // qBTC, LBTC, ZBTC
-	DepositAddress string // MUST be BIP-360 P2QRH (`bc1r...`/`tb1r...`/`bcrt1r...`)
+	DepositAddress string // the P2MR custody address (`bc1z...`/`tb1z...`/`bcrt1z...`)
 	AmountSat      int64
 	ProtocolName   string // MUST pass ValidateStrictPQProtocolName
 	Tx             *wire.MsgTx
 	PrevOuts       []PrevOutput
 }
 
-// ValidateDeposit unconditionally validates an inbound PQ-BTC deposit under
-// strict BIP-360 P2QRH + Pulsar/Magnetar rules. Classical addresses, classical
-// scripts, and X-Wing are rejected.
+// ValidateDeposit validates an inbound PQ-BTC deposit: the deposit address is
+// a pinned custody address the chain enforces, and the deposit transaction,
+// when supplied, is a valid strict-PQ transaction paying it at least
+// AmountSat. Classical addresses and scripts are rejected.
 func (v *BridgeValidator) ValidateDeposit(req DepositValidationRequest) error {
 	if v == nil {
 		return fmt.Errorf("%w: nil bridge validator", ErrStrictPQPolicyViolation)
@@ -97,6 +141,9 @@ func (v *BridgeValidator) ValidateDeposit(req DepositValidationRequest) error {
 	if err != nil {
 		return fmt.Errorf("deposit address: %w", err)
 	}
+	if err := v.checkCustodyAddress(depAddr); err != nil {
+		return fmt.Errorf("deposit address: %w", err)
+	}
 
 	if req.Tx != nil {
 		if err := VerifyStrictPQTx(req.Tx, req.PrevOuts, v.Network); err != nil {
@@ -105,7 +152,7 @@ func (v *BridgeValidator) ValidateDeposit(req DepositValidationRequest) error {
 		wantScript := depAddr.ScriptPubKey()
 		var paid int64
 		for _, out := range req.Tx.TxOut {
-			if string(out.PkScript) == string(wantScript) {
+			if bytes.Equal(out.PkScript, wantScript) {
 				paid += out.Value
 			}
 		}
@@ -154,9 +201,10 @@ func (a MintAttestation) Digest() [32]byte {
 	)
 }
 
-// ValidateMintAttestation enforces BIP-360 P2QRH address binding, high-value
-// Category 5 scheme floor, pinned custody committee key, and real FIPS 204
-// (Pulsar) or FIPS 205 (Magnetar) signature verification.
+// ValidateMintAttestation enforces P2MR deposit address form, the Category 5
+// scheme floor for high-value mints, the committee key pinned for the
+// attestation's scheme, and the FIPS 204 (Pulsar) or FIPS 205 (Magnetar)
+// signature.
 func (v *BridgeValidator) ValidateMintAttestation(att MintAttestation) error {
 	if v == nil {
 		return fmt.Errorf("%w: nil bridge validator", ErrStrictPQPolicyViolation)
@@ -179,14 +227,14 @@ func (v *BridgeValidator) ValidateMintAttestation(att MintAttestation) error {
 		return fmt.Errorf("%w: amount %d sat exceeds high-value cap %d sat; requires Pulsar-87 or Magnetar-256s, got %s",
 			ErrStrictPQPolicyViolation, att.AmountSat, v.HighValueCapSat, att.Scheme)
 	}
-	if att.Scheme == v.PinnedScheme && string(att.CustodyPubKey) != string(v.PinnedCustodyKey) {
-		return fmt.Errorf("%w: custody pubkey does not match pinned committee key", ErrStrictPQPolicyViolation)
+	if err := v.checkPinned(att.Scheme, att.CustodyPubKey); err != nil {
+		return err
 	}
 	return VerifySignature(att.Scheme, att.CustodyPubKey, att.Digest(), v.Network, att.Signature)
 }
 
 // BurnReleaseRequest validates an outbound qBTC / LBTC / ZBTC burn releasing
-// native PQ-BTC to a BIP-360 P2QRH recipient address.
+// native PQ-BTC to a P2MR recipient address.
 type BurnReleaseRequest struct {
 	Asset            string
 	RecipientAddress string
@@ -195,9 +243,10 @@ type BurnReleaseRequest struct {
 	PrevOuts         []PrevOutput
 }
 
-// ValidateBurnRelease unconditionally rejects classical recipient addresses
-// (P2TR/P2WPKH/P2PKH), verifies every PQ witness on the release transaction,
-// and confirms the recipient receives at least AmountSat.
+// ValidateBurnRelease rejects classical recipient addresses
+// (P2TR/P2WPKH/P2PKH), requires the chain to enforce P2MR and PQ signature
+// leaves, verifies every PQ witness on the release transaction, and confirms
+// the recipient receives at least AmountSat.
 func (v *BridgeValidator) ValidateBurnRelease(req BurnReleaseRequest) error {
 	if v == nil {
 		return fmt.Errorf("%w: nil bridge validator", ErrStrictPQPolicyViolation)
@@ -213,6 +262,12 @@ func (v *BridgeValidator) ValidateBurnRelease(req BurnReleaseRequest) error {
 	if err != nil {
 		return fmt.Errorf("recipient address: %w", err)
 	}
+	if err := v.Rules.CheckDestination(recipAddr.ScriptPubKey()); err != nil {
+		return fmt.Errorf("recipient address: %w", err)
+	}
+	if !v.Rules.PQLeaf {
+		return fmt.Errorf("%w: PQ signature leaves", ErrNotEnforced)
+	}
 	if req.ReleaseTx == nil {
 		return fmt.Errorf("%w: release transaction required", ErrInvalidTx)
 	}
@@ -222,7 +277,7 @@ func (v *BridgeValidator) ValidateBurnRelease(req BurnReleaseRequest) error {
 	wantScript := recipAddr.ScriptPubKey()
 	var paid int64
 	for _, out := range req.ReleaseTx.TxOut {
-		if string(out.PkScript) == string(wantScript) {
+		if bytes.Equal(out.PkScript, wantScript) {
 			paid += out.Value
 		}
 	}
@@ -244,7 +299,7 @@ func (v *BridgeValidator) ValidateBurnRelease(req BurnReleaseRequest) error {
 // attestation. Classical signatures are NEVER accepted on the Lux / Hanzo /
 // Zoo settlement side.
 type ExternalL1IngressSettlement struct {
-	AllowLegacyExternalL1 bool   // Explicit opt-in required for pre-BIP-360 external Bitcoin L1 ingress
+	AllowLegacyExternalL1 bool // Explicit opt-in required for pre-BIP-360 external Bitcoin L1 ingress
 	ExternalL1TxID        string
 	ExternalL1Vout        uint32
 	ExternalL1DepositAddr string // Classical external Bitcoin L1 P2WPKH / P2TR deposit address
@@ -307,8 +362,8 @@ func (v *BridgeValidator) ValidateExternalL1IngressSettlement(s ExternalL1Ingres
 		return fmt.Errorf("%w: external L1 ingress amount %d sat exceeds high-value cap %d sat; requires Pulsar-87 or Magnetar-256s, got %s",
 			ErrStrictPQPolicyViolation, s.AmountSat, v.HighValueCapSat, s.Scheme)
 	}
-	if s.Scheme == v.PinnedScheme && string(s.CustodyPubKey) != string(v.PinnedCustodyKey) {
-		return fmt.Errorf("%w: custody pubkey does not match pinned committee key", ErrStrictPQPolicyViolation)
+	if err := v.checkPinned(s.Scheme, s.CustodyPubKey); err != nil {
+		return err
 	}
 	return VerifySignature(s.Scheme, s.CustodyPubKey, s.Digest(), v.Network, s.Signature)
 }

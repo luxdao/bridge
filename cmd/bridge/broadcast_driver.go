@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -53,8 +54,10 @@ type Broadcaster interface {
 }
 
 // ConfirmationChecker reports whether a destination-chain tx has been
-// mined. Only the BTC release path consumes it — mempool admission
-// isn't finality there. *broadcast.Client satisfies it.
+// mined. A txid the chain does not know is not confirmed (false, nil); an
+// error means the answer could not be had. Only the BTC release path
+// consumes it — mempool admission isn't finality there. *broadcast.Client
+// satisfies it.
 type ConfirmationChecker interface {
 	ConfirmationStatus(ctx context.Context, network, txid string) (confirmed bool, err error)
 }
@@ -95,8 +98,9 @@ type BroadcastDriver struct {
 	// maxRebuilds caps how many times a single swap can be reset back to
 	// bridge_transfer_pending by the BTC rebuild paths (submit-reject +
 	// confirmation timeout share the ceiling via Swap.BroadcastRebuilds).
-	// Past the cap the swap moves to SwapStatusFailed rather than bumping
-	// the fee forever against a broken destination. Zero disables the cap.
+	// Past the cap the swap stops rebuilding: it fails if nothing of it
+	// reached the network, and otherwise stays parked for an operator,
+	// since a broadcast release may still confirm. Zero disables the cap.
 	maxRebuilds int
 
 	// fence optionally gates every broadcast tick, destination RPC push, and
@@ -344,6 +348,29 @@ func (d *BroadcastDriver) tick(ctx context.Context) {
 		}
 		d.confirmOne(ctx, sw)
 	}
+
+	// Third pass: BTC swaps waiting on a re-sign. An earlier release of
+	// theirs may confirm while the signing driver is held (kill-switch,
+	// pool or fee-source trouble), and the swap must still complete.
+	for _, status := range []SwapStatus{SwapStatusBridgeTransferPending, SwapStatusSigning} {
+		waiting, err := d.store.List(ctx, SwapFilter{Status: status})
+		if err != nil {
+			d.listErrors.Add(1)
+			continue
+		}
+		for _, sw := range waiting {
+			if ctx.Err() != nil {
+				return
+			}
+			if !isBTCNetwork(sw.DestinationNetwork) || len(btcReleases(sw)) == 0 {
+				continue
+			}
+			if ctx, ok = d.checkFence(ctx); !ok {
+				return
+			}
+			d.completeIfConfirmed(ctx, sw)
+		}
+	}
 }
 
 func (d *BroadcastDriver) broadcastOne(ctx context.Context, sw *Swap) {
@@ -379,6 +406,9 @@ func (d *BroadcastDriver) broadcastOne(ctx context.Context, sw *Swap) {
 	if _, ok := d.checkFence(ctx); !ok {
 		return
 	}
+	if isBTCNetwork(sw.DestinationNetwork) && !d.recordBTCRelease(ctx, sw) {
+		return
+	}
 	d.attempts.Add(1)
 	pushCtx, cancel := context.WithTimeout(ctx, d.perBroadcastTimeout)
 	defer cancel()
@@ -402,9 +432,10 @@ func (d *BroadcastDriver) broadcastOne(ctx context.Context, sw *Swap) {
 			return
 		}
 		// BTC fatal errors (mempool-conflict, dust, missing inputs)
-		// can never broadcast in their current shape — advance the
-		// swap to SwapStatusFailed instead of looping forever. The
-		// refund driver will sweep the deposit back to the sender.
+		// can never broadcast in their current shape, so the swap does
+		// not loop on them. What happens instead depends on whether an
+		// earlier attempt of this swap is on the network; see the
+		// switch below.
 		var btcErr *broadcast.BTCBroadcastError
 		fatalBTC := errors.As(err, &btcErr) && !btcErr.Retryable
 		// Surface the error so the SDK/UI can show the user what's
@@ -423,8 +454,15 @@ func (d *BroadcastDriver) broadcastOne(ctx context.Context, sw *Swap) {
 				s.LastErrorAt = time.Now().UTC()
 			}
 			s.LastError = humanized
-			if fatalBTC {
-				s.Status = SwapStatusFailed
+			if fatalBTC && s.Status == SwapStatusBroadcasting {
+				// A refusal does not prove the swap is unpaid. This
+				// transaction or an earlier one may have been accepted
+				// with the answer lost, and "inputs missing or spent" is
+				// also what a node says about a transaction that already
+				// confirmed and was spent. The swap goes to the watcher,
+				// which checks every release; only bytes that are not a
+				// transaction at all fail here.
+				btcParkOrFail(s, SwapStatusFailed, humanized)
 			}
 		})
 		return
@@ -440,6 +478,9 @@ func (d *BroadcastDriver) broadcastOne(ctx context.Context, sw *Swap) {
 			return
 		}
 		s.DestTxHash = res.TxHash
+		if isBTCNetwork(s.DestinationNetwork) {
+			s.DestTxHashes = appendTxHash(s.DestTxHashes, res.TxHash)
+		}
 		if gateBTC {
 			s.Status = SwapStatusAwaitingConfirmation
 			s.BroadcastAt = time.Now().UTC()
@@ -568,7 +609,8 @@ func isStaleBTCFee(err error) bool {
 // confirmation-timeout path via Swap.BroadcastRebuilds: past
 // maxRebuilds — a persistently overfull mempool, or a release wallet
 // whose only confirmed UTXO is too small to carry a relayable fee —
-// the swap fails loudly rather than spinning forever.
+// the swap stops rebuilding: it fails, or, when an earlier attempt is on
+// the network and may still confirm, returns to the confirmation watcher.
 func (d *BroadcastDriver) handleStaleBTCFee(ctx context.Context, sw *Swap) {
 	patched, _ := d.store.Patch(ctx, sw.ID, func(s *Swap) {
 		if s.Status != SwapStatusBroadcasting {
@@ -576,12 +618,10 @@ func (d *BroadcastDriver) handleStaleBTCFee(ctx context.Context, sw *Swap) {
 		}
 		s.BroadcastRebuilds++
 		if d.maxRebuilds > 0 && s.BroadcastRebuilds >= d.maxRebuilds {
-			s.Status = SwapStatusFailed
-			s.LastError = fmt.Sprintf(
-				"Bitcoin node rejected %d successive broadcasts (fee below relay / mempool floor) — swap failed; deposit needs a sweep.",
+			btcParkOrFail(s, SwapStatusFailed, fmt.Sprintf(
+				"Bitcoin node rejected %d successive broadcasts (fee below relay / mempool floor) — swap failed unless an earlier release transaction confirms.",
 				s.BroadcastRebuilds,
-			)
-			s.LastErrorAt = time.Now().UTC()
+			))
 			return
 		}
 		s.Status = SwapStatusBridgeTransferPending
@@ -594,8 +634,9 @@ func (d *BroadcastDriver) handleStaleBTCFee(ctx context.Context, sw *Swap) {
 	})
 	d.rebuilds.Add(1)
 	if d.logger != nil && patched != nil {
-		if patched.Status == SwapStatusFailed {
-			d.logger.Warn("btc broadcast rebuilds maxed out → failed",
+		if patched.Status != SwapStatusBridgeTransferPending {
+			d.logger.Warn("btc broadcast rebuilds maxed out",
+				"status", patched.Status,
 				"swap_id", sw.ID,
 				"rebuilds", patched.BroadcastRebuilds,
 				"max", d.maxRebuilds,
@@ -609,79 +650,133 @@ func (d *BroadcastDriver) handleStaleBTCFee(ctx context.Context, sw *Swap) {
 	}
 }
 
-// confirmOne polls the destination chain for a BTC release parked in
-// SwapStatusAwaitingConfirmation and either promotes it to Completed
-// (mined) or — once btcConfirmTimeout has elapsed since BroadcastAt —
-// rebuilds it at a higher RBF feerate. A confirmer RPC error is treated
-// as transient: log and leave the swap parked for the next tick.
-func (d *BroadcastDriver) confirmOne(ctx context.Context, sw *Swap) {
-	if sw.DestTxHash == "" {
-		// We only park swaps after recording the txid, so this is a
-		// can't-happen guard — nothing to poll, leave for operator triage.
-		return
-	}
-	d.confirmChecks.Add(1)
-	checkCtx, cancel := context.WithTimeout(ctx, d.perBroadcastTimeout)
-	defer cancel()
+// btcReleases returns the txid of every release recorded for the swap.
+func btcReleases(sw *Swap) []string { return appendTxHash(sw.DestTxHashes, sw.DestTxHash) }
 
-	confirmed, err := d.confirmer.ConfirmationStatus(checkCtx, sw.DestinationNetwork, sw.DestTxHash)
-	if err != nil {
-		// Transient RPC error — don't disturb the swap, retry next tick.
-		if d.logger != nil {
-			d.logger.Debug("btc confirmation check failed (will retry)",
-				"swap_id", sw.ID, "tx_hash", sw.DestTxHash, "err", err)
+// completeIfConfirmed looks up every release of a BTC swap and completes the
+// swap on the first one found mined: after a fee bump several transactions
+// exist and a miner may include any of them. determined is false when a
+// lookup failed, so "none is confirmed" was not established.
+func (d *BroadcastDriver) completeIfConfirmed(ctx context.Context, sw *Swap) (completed, determined bool) {
+	releases := btcReleases(sw)
+	determined = true
+	for i := len(releases) - 1; i >= 0; i-- {
+		txid := releases[i]
+		checkCtx, cancel := context.WithTimeout(ctx, d.perBroadcastTimeout)
+		confirmed, err := d.confirmer.ConfirmationStatus(checkCtx, sw.DestinationNetwork, txid)
+		cancel()
+		if err != nil {
+			determined = false
+			if d.logger != nil {
+				d.logger.Debug("btc confirmation check failed (will retry)",
+					"swap_id", sw.ID, "tx_hash", txid, "err", err)
+			}
+			continue
 		}
-		return
-	}
-	if confirmed {
+		if !confirmed {
+			continue
+		}
 		patched, _ := d.store.Patch(ctx, sw.ID, func(s *Swap) {
-			if s.Status != SwapStatusAwaitingConfirmation {
+			switch s.Status {
+			case SwapStatusAwaitingConfirmation, SwapStatusBridgeTransferPending, SwapStatusSigning:
+			default:
 				return
 			}
 			s.Status = SwapStatusCompleted
+			s.DestTxHash = txid
+			s.DestTxHashes = appendTxHash(s.DestTxHashes, txid)
 			s.LastError = ""
 			s.LastErrorAt = time.Time{}
 			s.BroadcastRebuilds = 0 // clear: terminal success.
 		})
-		if patched != nil && patched.Status == SwapStatusCompleted {
-			d.successes.Add(1)
-			if d.logger != nil {
-				d.logger.Info("btc release confirmed → swap completed",
-					"swap_id", sw.ID, "tx_hash", sw.DestTxHash)
-			}
+		if patched == nil || patched.Status != SwapStatusCompleted {
+			return false, false
+		}
+		d.successes.Add(1)
+		if d.logger != nil {
+			d.logger.Info("btc release confirmed → swap completed",
+				"swap_id", sw.ID, "tx_hash", txid, "releases", len(releases))
+		}
+		return true, true
+	}
+	return false, determined
+}
+
+// confirmOne handles a BTC release parked in SwapStatusAwaitingConfirmation.
+// It completes the swap if any of its releases is mined. Otherwise, once
+// btcConfirmTimeout has passed since BroadcastAt, the feerate is likely too
+// low (or the transaction was evicted) and the release is rebuilt at a higher
+// one. A failed lookup is transient: the swap stays parked for the next tick.
+func (d *BroadcastDriver) confirmOne(ctx context.Context, sw *Swap) {
+	if len(btcReleases(sw)) == 0 {
+		// Parked with no txid on record (a swap signed by an older
+		// build): nothing to poll, left for operator triage.
+		return
+	}
+	d.confirmChecks.Add(1)
+	if completed, determined := d.completeIfConfirmed(ctx, sw); completed || !determined {
+		return
+	}
+	if d.btcConfirmTimeout <= 0 || sw.BroadcastAt.IsZero() || time.Since(sw.BroadcastAt) < d.btcConfirmTimeout {
+		return
+	}
+	if reason := d.btcBumpBlocked(sw); reason != "" {
+		if sw.LastError != reason {
+			_, _ = d.store.Patch(ctx, sw.ID, func(s *Swap) {
+				if s.Status == SwapStatusAwaitingConfirmation {
+					s.LastError = reason
+					s.LastErrorAt = time.Now().UTC()
+				}
+			})
 		}
 		return
 	}
+	d.handleBTCConfirmTimeout(ctx, sw)
+}
 
-	// Not yet mined. If it's been parked past the timeout, the feerate
-	// is likely too low for current conditions (or the tx was evicted)
-	// — rebuild with a higher RBF fee. Otherwise give the block time.
-	if d.btcConfirmTimeout > 0 && !sw.BroadcastAt.IsZero() &&
-		time.Since(sw.BroadcastAt) >= d.btcConfirmTimeout {
-		d.handleBTCConfirmTimeout(ctx, sw)
+// btcBumpBlocked returns why an unconfirmed release cannot be fee-bumped, or
+// "" when it can. A blocked swap stays parked: its transactions are still
+// valid and may be mined, so it is not failed and must not be refunded.
+func (d *BroadcastDriver) btcBumpBlocked(sw *Swap) string {
+	switch {
+	case len(sw.ReleaseInputs) == 0:
+		return "Bitcoin release unconfirmed, and its inputs are not recorded so it cannot be fee-bumped safely. It may still confirm: do not refund. Operator action needed."
+	case d.maxRebuilds > 0 && sw.BroadcastRebuilds >= d.maxRebuilds:
+		return btcCeilingReason(sw.BroadcastRebuilds)
 	}
+	return ""
+}
+
+func btcCeilingReason(rebuilds int) string {
+	return fmt.Sprintf(
+		"Bitcoin release unconfirmed after %d fee bumps. Its transactions are still valid and may confirm: do not refund. Operator action needed (raise the fee or double-spend the inputs).",
+		rebuilds,
+	)
 }
 
 // handleBTCConfirmTimeout rebuilds a BTC release that sat unconfirmed
 // past btcConfirmTimeout. Same rebuild ceiling as the submit-reject
-// path (handleStaleBTCFee): past maxRebuilds the swap fails loudly
-// rather than bumping the fee forever. The reset deliberately KEEPS
-// LastFeeRate so the signing driver's next PreSign (via
-// bumpBTCFeeRate) bids strictly above the stuck tx — a valid BIP-125
-// replacement that RBF lets evict the original.
+// path (handleStaleBTCFee). The reset KEEPS LastFeeRate, ReleaseInputs,
+// ReleaseWalletID and DestTxHashes: the signing driver's next PreSign bids
+// strictly above the stuck tx (bumpBTCFeeRate) and spends the same inputs,
+// which is what makes it a BIP-125 replacement rather than a second payment.
+//
+// At the ceiling the swap stays parked instead of failing. The
+// transactions already broadcast remain valid and may be mined later, so
+// calling the swap failed would invite a refund on top of a payment. It
+// stops bumping and asks for an operator.
 func (d *BroadcastDriver) handleBTCConfirmTimeout(ctx context.Context, sw *Swap) {
+	parked := false
 	patched, _ := d.store.Patch(ctx, sw.ID, func(s *Swap) {
 		if s.Status != SwapStatusAwaitingConfirmation {
 			return
 		}
 		s.BroadcastRebuilds++
+		s.DestTxHashes = appendTxHash(s.DestTxHashes, s.DestTxHash)
+		s.LastErrorAt = time.Now().UTC()
 		if d.maxRebuilds > 0 && s.BroadcastRebuilds >= d.maxRebuilds {
-			s.Status = SwapStatusFailed
-			s.LastError = fmt.Sprintf(
-				"Bitcoin release tx unconfirmed after %d rebuild attempts (feerate too low for the current mempool) — swap failed; deposit needs a sweep.",
-				s.BroadcastRebuilds,
-			)
-			s.LastErrorAt = time.Now().UTC()
+			parked = true
+			s.LastError = btcCeilingReason(s.BroadcastRebuilds)
 			return
 		}
 		s.Status = SwapStatusBridgeTransferPending
@@ -689,21 +784,22 @@ func (d *BroadcastDriver) handleBTCConfirmTimeout(ctx context.Context, sw *Swap)
 		s.Signature = ""
 		s.MPCSessionID = ""
 		s.DestTxHash = ""
-		// KEEP LastFeeRate — the next PreSign bumps strictly above it.
 		s.LastError = "Bitcoin release unconfirmed — rebuilding with a higher RBF feerate"
-		s.LastErrorAt = time.Now().UTC()
 	})
-	d.rebuilds.Add(1)
 	d.confirmTimeouts.Add(1)
-	if d.logger != nil && patched != nil {
-		if patched.Status == SwapStatusFailed {
-			d.logger.Warn("btc confirmation rebuilds maxed out → failed",
-				"swap_id", sw.ID, "rebuilds", patched.BroadcastRebuilds, "max", d.maxRebuilds)
-		} else {
-			d.logger.Info("broadcast: btc unconfirmed → reset for higher-fee re-sign",
-				"swap_id", sw.ID, "rebuilds", patched.BroadcastRebuilds,
-				"prev_fee_rate", sw.LastFeeRate)
+	if parked {
+		if d.logger != nil && patched != nil {
+			d.logger.Warn("btc confirmation rebuilds maxed out → parked for operator",
+				"swap_id", sw.ID, "rebuilds", patched.BroadcastRebuilds, "max", d.maxRebuilds,
+				"releases", patched.DestTxHashes)
 		}
+		return
+	}
+	d.rebuilds.Add(1)
+	if d.logger != nil && patched != nil {
+		d.logger.Info("broadcast: btc unconfirmed → reset for higher-fee re-sign",
+			"swap_id", sw.ID, "rebuilds", patched.BroadcastRebuilds,
+			"prev_fee_rate", sw.LastFeeRate)
 	}
 }
 
@@ -718,4 +814,65 @@ func bumpBTCFeeRate(prev int64) int64 {
 		return 0
 	}
 	return prev + prev/4 + 1
+}
+
+// appendTxHash returns hashes with txid added, unless it is empty or already
+// present. It never writes into the caller's backing array.
+func appendTxHash(hashes []string, txid string) []string {
+	if txid == "" || hasTxHash(hashes, txid) {
+		return hashes
+	}
+	return append(append([]string(nil), hashes...), txid)
+}
+
+// recordBTCRelease makes sure the txid of the bytes about to be posted is in
+// DestTxHashes, and reports whether they may be posted. The signing driver
+// lists a release when it stores it; this covers bytes that arrived any other
+// way (an operator inject, a swap signed by an older build), so that nothing
+// reaches a node before the swap records that it might be paid. Bytes that do
+// not parse as a transaction have no txid to record and are not posted.
+func (d *BroadcastDriver) recordBTCRelease(ctx context.Context, sw *Swap) bool {
+	var txid string
+	raw, err := hex.DecodeString(strings.TrimPrefix(strings.TrimPrefix(sw.DestRawTx, "0x"), "0X"))
+	if err == nil {
+		txid, err = broadcast.BTCTxID(raw)
+	}
+	if err != nil {
+		d.failures.Add(1)
+		if d.logger != nil {
+			d.logger.Warn("broadcast driver: stored btc release is not a transaction — not posted",
+				"swap_id", sw.ID, "err", err)
+		}
+		_, _ = d.store.Patch(ctx, sw.ID, func(s *Swap) {
+			if s.Status == SwapStatusBroadcasting && s.DestRawTx == sw.DestRawTx {
+				btcParkOrFail(s, SwapStatusFailed, "Stored Bitcoin release is not a transaction and was not posted: "+err.Error())
+			}
+		})
+		return false
+	}
+	if hasTxHash(sw.DestTxHashes, txid) {
+		return true
+	}
+	patched, err := d.store.Patch(ctx, sw.ID, func(s *Swap) {
+		if s.Status == SwapStatusBroadcasting && s.DestRawTx == sw.DestRawTx {
+			s.DestTxHashes = appendTxHash(s.DestTxHashes, txid)
+		}
+	})
+	if err != nil || patched == nil || !hasTxHash(patched.DestTxHashes, txid) {
+		if d.logger != nil {
+			d.logger.Warn("broadcast driver: could not record btc release before posting — holding",
+				"swap_id", sw.ID, "tx_hash", txid, "err", err)
+		}
+		return false
+	}
+	return true
+}
+
+func hasTxHash(hashes []string, txid string) bool {
+	for _, h := range hashes {
+		if h == txid {
+			return true
+		}
+	}
+	return false
 }

@@ -1,42 +1,38 @@
 // btc.go: Bitcoin transaction assembly for the bridge release flow.
 //
-// Scope: build a wire-correct P2WPKH (bech32) spending transaction that
-// the MPC quorum threshold-signs, then re-assemble the signatures into
-// a serialized raw tx broadcast-ready for Bitcoin Core / mempool.space.
+// Scope: build a wire-correct transaction that spends the release wallet's
+// P2WPKH outputs, have the MPC quorum threshold-sign it, and re-assemble the
+// signatures into a raw transaction ready for broadcast.
 //
 // Design rules:
-//   - Witness version 0 only (bech32 `bc1q...` / `tb1q...`). The vast
-//     majority of bridge release addresses fall in this slot — the MPC
-//     cluster derives BTC addresses by HASH160(secp256k1 pubkey) which
-//     is exactly what P2WPKH consumes. P2TR (taproot) is intentionally
-//     deferred: it would need a separate keygen variant (the MPC
-//     dashboard already supports Ed25519 / Schnorr signing, but the
-//     bridge's existing CGGMP21-ECDSA threshold scheme is what BTC
-//     P2WPKH wants).
-//   - SIGHASH_ALL only. No anyonecanpay / single — those open the door
-//     to malleability we don't need. Witness sighash follows BIP143.
-//   - Greedy largest-first UTXO selection. Adequate for v1: the release
-//     wallet is the bridge's own pre-funded pool wallet, never the user's
-//     wallet, so UTXO topology stays predictable.
-//   - Single change output back to the release address. Saves the
-//     coordination of a separate change wallet and keeps the pool
-//     fully self-contained.
+//   - Custody is P2WPKH (`bc1q...` / `tb1q...`): the MPC cluster derives
+//     addresses as HASH160(secp256k1 pubkey) and signs with CGGMP21 ECDSA.
+//     The public key stays hidden until the first spend.
+//   - The recipient may use any output type the network's consensus rules
+//     enforce (pqbtc.Rules.CheckDestination): P2PKH, P2SH, P2WPKH, P2WSH and
+//     P2TR today; BIP-360 P2MR and later witness programs once the operator
+//     marks them active. An output consensus does not enforce is
+//     anyone-can-spend and is refused.
+//   - SIGHASH_ALL only. Witness sighash follows BIP-143.
+//   - Greedy largest-first UTXO selection, with one change output back to
+//     the release address.
+//   - A rebuild of a release spends the inputs of the attempt it replaces
+//     (BTCSpec.Inputs). The two transactions then conflict, so at most one
+//     confirms (BIP-125). A rebuild that chose fresh inputs would be a
+//     second, independent payment.
+//   - Finalize runs every input through the script interpreter before it
+//     returns bytes: a signature that does not verify never reaches the
+//     network.
 //   - Fee estimation pulls sat/vB from mempool.space's
-//     /v1/fees/recommended endpoint (halfHourFee) at build time.
-//     Fallback path uses a static 10 sat/vB which matches typical
-//     mainnet mempool conditions and a much more generous testnet floor.
+//     /v1/fees/recommended endpoint (halfHourFee) at build time, falling
+//     back to a static 10 sat/vB.
 //
 // What the assembler does NOT do:
-//   - PSBT v0/v2 serialization on the wire. We use the raw wire format
-//     internally and only emit BIP143 sighash bytes + the final raw tx;
-//     callers receive the canonical txid via Finalize. PSBT-as-format
-//     is a serialization convenience for hardware-wallet workflows —
-//     irrelevant inside the bridge process where everything is in one
-//     binary.
-//   - Bitcoin Core RPC. UTXO discovery + fee feeds go through the
-//     mempool.space REST API by default, with a `UTXOFetcher` /
-//     `FeeEstimator` interface seam for swapping in btcwallet or a
-//     private indexer when the deployment warrants it.
+//   - PSBT serialization. PreSign emits BIP-143 sighashes and Finalize the
+//     raw transaction; both live in one process.
+//   - Bitcoin Core RPC. UTXO discovery and fee feeds go through the
+//     mempool.space REST API by default, behind the BTCUTXOFetcher and
+//     BTCFeeEstimator interfaces.
 //
 // Concurrency: BTCAssembler is safe for concurrent use. Its
 // configuration is read-only after construction and every PreSign /
@@ -67,6 +63,7 @@ import (
 	"github.com/btcsuite/btcd/txscript"
 	"github.com/btcsuite/btcd/wire"
 
+	"lux.network/bridge/internal/pqbtc"
 	"lux.network/bridge/internal/tokens"
 )
 
@@ -97,6 +94,14 @@ func (n BTCNetwork) chainParams() *chaincfg.Params {
 // produce txs no one can broadcast.
 func (n BTCNetwork) HRP() string {
 	return n.chainParams().Bech32HRPSegwit
+}
+
+// pq returns the pqbtc network that shares this network's address encoding.
+func (n BTCNetwork) pq() pqbtc.Network {
+	if n == BTCTestnet {
+		return pqbtc.NetworkTestnet
+	}
+	return pqbtc.NetworkMainnet
 }
 
 // BTCUTXO is one unspent output the assembler can consume.
@@ -143,11 +148,26 @@ type BTCSpec struct {
 	// scriptCode + the final witness stack on Finalize.
 	FromPubKey []byte
 
-	// ToAddress is the user's recipient address (bech32 P2WPKH for v1).
+	// ToAddress is the user's recipient address: any type the network's
+	// consensus rules enforce (see BTCAssembler.Rules).
 	ToAddress string
 
 	// ValueSat is the amount in satoshis the user receives. NOT in BTC.
 	ValueSat int64
+
+	// Inputs, when set, are outpoints the transaction must spend: the
+	// inputs of an earlier attempt at the same release. Spending them
+	// again makes this transaction conflict with every earlier attempt,
+	// so at most one of them confirms (BIP-125 rule 1). Each entry needs
+	// TxID, Vout and Value. PreSign adds further confirmed UTXOs only when
+	// these no longer cover value plus fee. Empty on a first attempt.
+	Inputs []BTCUTXO
+
+	// Reserved are outpoints this transaction must not spend: the inputs
+	// of other releases still in flight. Two releases on one input would
+	// conflict, and the later one could evict the earlier payment. Only
+	// TxID and Vout are read. An outpoint also listed in Inputs is spent.
+	Reserved []BTCUTXO
 
 	// FeeRateSatPerVB overrides the assembler's FeeEstimator. Useful for
 	// tests and emergency operator bumps. Zero ⇒ FeeEstimator is queried.
@@ -262,6 +282,9 @@ type BTCAssembler struct {
 	// often so even tightening to 3 wouldn't slow normal operation.
 	MinConfirmations uint64
 
+	// Rules is what each network's consensus enforces. Nil is Bitcoin today.
+	Rules BTCRules
+
 	// Tokens, when set, drives BTC-side asset routing. For BTC the
 	// only sensible "asset" is BTC native — but threading it through
 	// the assembler the same way the EVM path uses tokens keeps the
@@ -291,15 +314,69 @@ func NewBTCAssembler(network BTCNetwork, fetcher BTCUTXOFetcher, estimator BTCFe
 // ceremony.
 var ErrBTCInsufficientFunds = errors.New("txassembler: BTC release wallet has insufficient funds for (value + fee)")
 
+// ErrBTCInvalidRelease means the release cannot be built as specified and
+// retrying will not change that: an undecodable or refused destination, a
+// dust amount, a public key that does not own the release address.
+var ErrBTCInvalidRelease = errors.New("txassembler: BTC release cannot be built as specified")
+
+// BTCRules records, per network, what consensus enforces beyond SegWit v0
+// and Taproot. A network with no entry gets the zero pqbtc.Rules, which is
+// Bitcoin today: releases pay classical addresses and refuse witness v2+
+// destinations.
+type BTCRules map[BTCNetwork]pqbtc.Rules
+
+// ParseBTCRules reads comma-separated `network=features` pairs, for example
+// "testnet=p2mr,mainnet=p2mr+sunset-a". The network is mainnet or testnet;
+// the features are those of pqbtc.ParseRules. The empty string is no rules.
+func ParseBTCRules(s string) (BTCRules, error) {
+	rules := BTCRules{}
+	for _, pair := range strings.Split(s, ",") {
+		if pair = strings.TrimSpace(pair); pair == "" {
+			continue
+		}
+		name, features, ok := strings.Cut(pair, "=")
+		network := BTCNetwork(strings.ToLower(strings.TrimSpace(name)))
+		if !ok || (network != BTCMainnet && network != BTCTestnet) {
+			return nil, fmt.Errorf("txassembler: BTC rules %q: want mainnet=FEATURES or testnet=FEATURES", pair)
+		}
+		if _, dup := rules[network]; dup {
+			return nil, fmt.Errorf("txassembler: BTC rules name %s twice", network)
+		}
+		r, err := pqbtc.ParseRules(features)
+		if err != nil {
+			return nil, fmt.Errorf("txassembler: BTC rules for %s: %w", network, err)
+		}
+		rules[network] = r
+	}
+	return rules, nil
+}
+
+// Destination returns the scriptPubKey a release on network pays for
+// address, or ErrBTCInvalidRelease when the address does not decode for the
+// network or names an output type consensus does not enforce there. It is
+// the check PreSign applies; the API uses it to refuse a swap before the
+// user deposits.
+func (r BTCRules) Destination(network BTCNetwork, address string) ([]byte, error) {
+	script, err := pqbtc.DecodeDestination(address, network.pq())
+	if err != nil {
+		return nil, fmt.Errorf("%w: destination %q: %v", ErrBTCInvalidRelease, address, err)
+	}
+	if err := r[network].CheckDestination(script); err != nil {
+		return nil, fmt.Errorf("%w: destination %q: %w", ErrBTCInvalidRelease, address, err)
+	}
+	return script, nil
+}
+
 // PreSign builds the unsigned BTC transaction and returns one sighash
 // per input. The MPC cluster signs each sighash with the release
 // wallet's threshold key; the resulting (r, s) pairs feed Finalize.
 //
 // Implementation flow:
-//  1. Decode + validate addresses against the network's hrp.
+//  1. Decode + validate addresses against the network and its consensus
+//     rules; check FromPubKey owns FromAddress.
 //  2. Pull UTXOs from UTXOFetcher (filtered by MinConfirmations).
-//  3. Select the greedy-largest set that covers (value + fee) where fee
-//     itself is recomputed as the set grows (more inputs → bigger tx).
+//  3. Take spec.Inputs, then the greedy-largest set that covers
+//     (value + fee), where fee is recomputed as the set grows.
 //  4. Build wire.MsgTx with one output to the recipient + one change
 //     output back to the release address (omitted if change is dust).
 //  5. Compute BIP143 sighash per input via txscript.CalcWitnessSigHash.
@@ -322,21 +399,40 @@ func (a *BTCAssembler) PreSign(ctx context.Context, spec BTCSpec) (
 	if err != nil {
 		return nil, nil, fmt.Errorf("txassembler: decode FromAddress %q: %w", spec.FromAddress, err)
 	}
-	if _, ok := fromAddr.(*btcutil.AddressWitnessPubKeyHash); !ok {
-		return nil, nil, fmt.Errorf("txassembler: FromAddress %q must be P2WPKH (bech32 v0)", spec.FromAddress)
+	if _, ok := fromAddr.(*btcutil.AddressWitnessPubKeyHash); !ok || !fromAddr.IsForNet(params) {
+		return nil, nil, fmt.Errorf("%w: FromAddress %q must be P2WPKH (bech32 v0) on %s",
+			ErrBTCInvalidRelease, spec.FromAddress, spec.Network)
 	}
-	toAddr, err := btcutil.DecodeAddress(spec.ToAddress, params)
+	fromScript, err := txscript.PayToAddrScript(fromAddr)
 	if err != nil {
-		return nil, nil, fmt.Errorf("txassembler: decode ToAddress %q: %w", spec.ToAddress, err)
+		return nil, nil, fmt.Errorf("txassembler: build pkScript for FromAddress: %w", err)
 	}
-	if _, ok := toAddr.(*btcutil.AddressWitnessPubKeyHash); !ok {
-		return nil, nil, fmt.Errorf("txassembler: ToAddress %q must be P2WPKH (bech32 v0)", spec.ToAddress)
+	rules := a.Rules[spec.Network]
+	// The release wallet must still be spendable, and able to take change.
+	if err := rules.CheckSpend(fromScript); err != nil {
+		return nil, nil, fmt.Errorf("%w: FromAddress %q: %v", ErrBTCInvalidRelease, spec.FromAddress, err)
 	}
-	if spec.ValueSat <= 0 {
-		return nil, nil, fmt.Errorf("txassembler: ValueSat must be > 0; got %d", spec.ValueSat)
+	if err := rules.CheckCustody(fromScript); err != nil {
+		return nil, nil, fmt.Errorf("%w: change to %q: %v", ErrBTCInvalidRelease, spec.FromAddress, err)
+	}
+	toScript, err := a.Rules.Destination(spec.Network, spec.ToAddress)
+	if err != nil {
+		return nil, nil, err
+	}
+	// 546 sat is the highest dust threshold of any standard output type; a
+	// smaller payment is not relayed.
+	if spec.ValueSat < BTCDustSat {
+		return nil, nil, fmt.Errorf("%w: ValueSat %d is below the %d sat dust threshold",
+			ErrBTCInvalidRelease, spec.ValueSat, BTCDustSat)
 	}
 	if len(spec.FromPubKey) != 33 {
-		return nil, nil, fmt.Errorf("txassembler: FromPubKey must be 33 bytes (compressed secp256k1); got %d", len(spec.FromPubKey))
+		return nil, nil, fmt.Errorf("%w: FromPubKey must be 33 bytes (compressed secp256k1); got %d",
+			ErrBTCInvalidRelease, len(spec.FromPubKey))
+	}
+	// A key that does not hash to the address would produce a transaction
+	// every node rejects, after a full MPC ceremony.
+	if !bytes.Equal(btcutil.Hash160(spec.FromPubKey), fromAddr.ScriptAddress()) {
+		return nil, nil, fmt.Errorf("%w: FromPubKey does not own FromAddress %q", ErrBTCInvalidRelease, spec.FromAddress)
 	}
 
 	// Step 1 — resolve fee rate.
@@ -356,12 +452,19 @@ func (a *BTCAssembler) PreSign(ctx context.Context, spec BTCSpec) (
 	if err != nil {
 		return nil, nil, fmt.Errorf("txassembler: UTXOFetcher: %w", err)
 	}
-	fromScript, err := txscript.PayToAddrScript(fromAddr)
-	if err != nil {
-		return nil, nil, fmt.Errorf("txassembler: build pkScript for FromAddress: %w", err)
+	type outpoint struct {
+		txid string
+		vout uint32
+	}
+	reserved := make(map[outpoint]bool, len(spec.Reserved))
+	for _, u := range spec.Reserved {
+		reserved[outpoint{strings.ToLower(u.TxID), u.Vout}] = true
 	}
 	utxos := make([]BTCUTXO, 0, len(rawUTXOs))
 	for _, u := range rawUTXOs {
+		if reserved[outpoint{strings.ToLower(u.TxID), u.Vout}] {
+			continue
+		}
 		// Each own-address UTXO uses the same pkScript: the P2WPKH for
 		// the release address. Populate it here so the BIP143 sighash
 		// machinery has what it needs without a per-UTXO scriptPubKey
@@ -372,8 +475,16 @@ func (a *BTCAssembler) PreSign(ctx context.Context, spec BTCSpec) (
 		utxos = append(utxos, u)
 	}
 
-	// Step 3 — greedy largest-first selection.
-	picked, changeSat, fee, err := selectBTCUTXOs(utxos, spec.ValueSat, feeRate)
+	// Step 3 — pinned inputs first, then greedy largest-first selection.
+	pinned := make([]BTCUTXO, 0, len(spec.Inputs))
+	for i, u := range spec.Inputs {
+		if u.Value <= 0 {
+			return nil, nil, fmt.Errorf("%w: pinned input %d has no value", ErrBTCInvalidRelease, i)
+		}
+		u.PKScript = fromScript
+		pinned = append(pinned, u)
+	}
+	picked, changeSat, fee, err := selectBTCUTXOs(pinned, utxos, spec.ValueSat, feeRate, len(toScript))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -402,16 +513,12 @@ func (a *BTCAssembler) PreSign(ctx context.Context, spec BTCSpec) (
 		})
 	}
 
-	toScript, err := txscript.PayToAddrScript(toAddr)
-	if err != nil {
-		return nil, nil, fmt.Errorf("txassembler: build pkScript for ToAddress: %w", err)
-	}
 	tx.AddTxOut(wire.NewTxOut(spec.ValueSat, toScript))
 
 	// Change output — but only if it's economically sensible. The
 	// 546 sat dust threshold is the standard mainnet floor; anything
 	// below would be unspendable.
-	if changeSat >= btcDustThresholdSat {
+	if changeSat >= BTCDustSat {
 		tx.AddTxOut(wire.NewTxOut(changeSat, fromScript))
 	}
 
@@ -466,17 +573,25 @@ func (a *BTCAssembler) PreSign(ctx context.Context, spec BTCSpec) (
 //	witness[0] = DER(r, s) || SIGHASH_ALL
 //	witness[1] = compressed pubkey (33 bytes)
 //
+// Every input is then executed by the script interpreter with the
+// standard relay flags. A signature the MPC produced over the wrong
+// digest, under the wrong key, or for a different transaction fails here
+// rather than at a node. unsigned is not modified.
+//
 // Returns:
 //   - raw: serialized bytes ready for sendrawtransaction.
 //   - txid: canonical big-endian (display order) txid as hex.
 func (a *BTCAssembler) Finalize(unsigned *BTCUnsigned, sigs []BTCECDSASig) (raw []byte, txid string, err error) {
-	if unsigned == nil {
+	if unsigned == nil || unsigned.Tx == nil {
 		return nil, "", errors.New("txassembler: nil BTCUnsigned")
 	}
-	if len(sigs) != len(unsigned.Tx.TxIn) {
-		return nil, "", fmt.Errorf("txassembler: signature count mismatch: got %d signatures for %d inputs", len(sigs), len(unsigned.Tx.TxIn))
+	if len(sigs) != len(unsigned.Tx.TxIn) || len(unsigned.Inputs) != len(unsigned.Tx.TxIn) {
+		return nil, "", fmt.Errorf("txassembler: signature count mismatch: got %d signatures and %d input contexts for %d inputs",
+			len(sigs), len(unsigned.Inputs), len(unsigned.Tx.TxIn))
 	}
-	for i := range unsigned.Tx.TxIn {
+	tx := unsigned.Tx.Copy()
+	prevOuts := txscript.NewMultiPrevOutFetcher(nil)
+	for i := range tx.TxIn {
 		sig := sigs[i]
 		if sig.R == nil || sig.S == nil {
 			return nil, "", fmt.Errorf("txassembler: input %d: missing r or s", i)
@@ -498,14 +613,31 @@ func (a *BTCAssembler) Finalize(unsigned *BTCUnsigned, sigs []BTCECDSASig) (raw 
 		// Append SIGHASH_ALL.
 		der = append(der, byte(txscript.SigHashAll))
 
-		unsigned.Tx.TxIn[i].Witness = wire.TxWitness{der, append([]byte(nil), ctxIn.PubKey...)}
+		tx.TxIn[i].Witness = wire.TxWitness{der, append([]byte(nil), ctxIn.PubKey...)}
+		prevOuts.AddPrevOut(tx.TxIn[i].PreviousOutPoint, &wire.TxOut{
+			Value:    ctxIn.PrevValue,
+			PkScript: ctxIn.PKScript,
+		})
+	}
+
+	sigHashes := txscript.NewTxSigHashes(tx, prevOuts)
+	for i := range tx.TxIn {
+		ctxIn := unsigned.Inputs[i]
+		vm, vmErr := txscript.NewEngine(ctxIn.PKScript, tx, i, txscript.StandardVerifyFlags,
+			nil, sigHashes, ctxIn.PrevValue, prevOuts)
+		if vmErr == nil {
+			vmErr = vm.Execute()
+		}
+		if vmErr != nil {
+			return nil, "", fmt.Errorf("txassembler: input %d: signature does not verify: %w", i, vmErr)
+		}
 	}
 
 	var buf bytes.Buffer
-	if err := unsigned.Tx.Serialize(&buf); err != nil {
+	if err := tx.Serialize(&buf); err != nil {
 		return nil, "", fmt.Errorf("txassembler: serialize tx: %w", err)
 	}
-	hash := unsigned.Tx.TxHash()
+	hash := tx.TxHash()
 	return buf.Bytes(), hash.String(), nil
 }
 
@@ -526,78 +658,96 @@ func (a *BTCAssembler) resolveFeeRate(ctx context.Context, network BTCNetwork) i
 	return 10 // sensible mainnet floor
 }
 
-// btcDustThresholdSat is the canonical mainnet dust threshold for
+// BTCDustSat is the canonical mainnet dust threshold for
 // P2WPKH outputs (294 sat for legacy P2PKH; 546 historical floor for
 // general dust). 546 is the universally-accepted "anything below is
 // economically unspendable" cutoff.
-const btcDustThresholdSat int64 = 546
+const BTCDustSat int64 = 546
 
 // =============================================================================
 // UTXO selection
 // =============================================================================
 
-// selectBTCUTXOs picks UTXOs greedy-largest-first to cover (value+fee),
-// where the fee scales with the number of inputs chosen (more inputs
-// → bigger tx → more fee). Returns the picked set, the change amount
-// (sat), and the total fee (sat) the caller subtracts.
+// selectBTCUTXOs returns the inputs of a release. It takes every pinned
+// UTXO, then adds candidates largest-first until the set covers
+// (value + fee), where the fee grows with the number of inputs. It returns
+// the picked set, the change amount (sat) and the fee (sat).
 //
-// Implementation:
-//   - vsize for a P2WPKH-only tx ≈ 11 + 68*inputs + 31*outputs vBytes.
-//     11 is the version + locktime + segwit marker + flag (rounded);
-//     68 vB per P2WPKH input (witness discount: 41 base + 108 witness
-//     → (41*4 + 108 + 3) / 4 ≈ 68 vB); 31 vB per P2WPKH output (script
-//     length 22 + value 8 + length byte = 31).
-//   - We assume 2 outputs (recipient + change); when change ends up
-//     below the dust threshold the caller drops it but the fee was
-//     already computed for the larger tx. The few extra sat
-//     "overpays" — acceptable.
+// The fee assumes two outputs: the recipient, whose scriptPubKey is
+// toScriptLen bytes, and P2WPKH change. When change ends up below the dust
+// threshold the caller drops it and the remainder goes to the fee.
 //
-// Returns ErrBTCInsufficientFunds when the entire UTXO set, summed,
-// doesn't cover (value + maximum fee).
-func selectBTCUTXOs(utxos []BTCUTXO, valueSat, feeRateSatPerVB int64) (picked []BTCUTXO, changeSat, feeSat int64, err error) {
+// Returns ErrBTCInsufficientFunds when the whole set does not cover
+// (value + fee).
+func selectBTCUTXOs(pinned, utxos []BTCUTXO, valueSat, feeRateSatPerVB int64, toScriptLen int) (picked []BTCUTXO, changeSat, feeSat int64, err error) {
 	if valueSat <= 0 {
 		return nil, 0, 0, fmt.Errorf("txassembler: valueSat must be > 0; got %d", valueSat)
 	}
 	if feeRateSatPerVB <= 0 {
 		return nil, 0, 0, fmt.Errorf("txassembler: feeRateSatPerVB must be > 0; got %d", feeRateSatPerVB)
 	}
+	type outpoint struct {
+		txid string
+		vout uint32
+	}
+	seen := make(map[outpoint]bool, len(pinned))
+	var sum int64
+	for _, u := range pinned {
+		op := outpoint{strings.ToLower(u.TxID), u.Vout}
+		if seen[op] {
+			continue
+		}
+		seen[op] = true
+		picked = append(picked, u)
+		sum += u.Value
+	}
+	covered := func() bool {
+		feeSat = estimatedVSize(len(picked), toScriptLen, p2wpkhScriptLen) * feeRateSatPerVB
+		changeSat = sum - valueSat - feeSat
+		return changeSat >= 0
+	}
+	if len(picked) > 0 && covered() {
+		return picked, changeSat, feeSat, nil
+	}
 	// Largest-first.
 	sorted := append([]BTCUTXO(nil), utxos...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Value > sorted[j].Value })
-
-	var sum int64
-	for i, u := range sorted {
-		sum += u.Value
+	for _, u := range sorted {
+		op := outpoint{strings.ToLower(u.TxID), u.Vout}
+		if seen[op] || u.Value <= 0 {
+			continue
+		}
+		seen[op] = true
 		picked = append(picked, u)
-		// Estimate the fee for the current set (i+1 inputs, 2 outputs).
-		vsize := estimatedP2WPKHVSize(i+1, 2)
-		feeSat = vsize * feeRateSatPerVB
-		// We want sum >= value + fee; check.
-		if sum >= valueSat+feeSat {
-			changeSat = sum - valueSat - feeSat
+		sum += u.Value
+		if covered() {
 			return picked, changeSat, feeSat, nil
 		}
 	}
 	// Exhausted UTXOs without covering — surface insufficient-funds.
 	return nil, 0, 0, fmt.Errorf("%w: need %d sat, have %d sat across %d UTXOs",
-		ErrBTCInsufficientFunds, valueSat, sum, len(utxos))
+		ErrBTCInsufficientFunds, valueSat, sum, len(picked))
 }
 
-// estimatedP2WPKHVSize returns the virtual-size estimate for a
-// P2WPKH-only tx with `inputs` inputs and `outputs` outputs. Derived
-// from BIP141 weight rules and confirmed against btcd's mempool
-// GetTxVirtualSize for real txs.
-func estimatedP2WPKHVSize(inputs, outputs int) int64 {
+// p2wpkhScriptLen is the size of a P2WPKH scriptPubKey: OP_0 <20 bytes>.
+const p2wpkhScriptLen = 22
+
+// estimatedVSize returns the virtual-size estimate for a transaction that
+// spends `inputs` P2WPKH inputs into outputs whose scriptPubKeys have the
+// given lengths. Derived from BIP141 weight rules.
+func estimatedVSize(inputs int, outScriptLens ...int) int64 {
 	// Base (non-witness) bytes:
 	//   4    version
-	//   1    flag + marker (counted in witness weight only)
 	//   varint inputCount (≤ 252 → 1)
 	//   inputs * 41 = (32 txid + 4 vout + 1 scriptlen + 0 script + 4 sequence)
 	//   varint outputCount → 1
-	//   outputs * 31 = (8 value + 1 scriptlen + 22 P2WPKH script)
+	//   per output: 8 value + 1 scriptlen + script
 	//   4    locktime
-	baseBytes := 4 + 1 + int64(inputs)*41 + 1 + int64(outputs)*31 + 4
-	// Witness bytes (already includes the marker+flag + per-input witness):
+	baseBytes := 4 + 1 + int64(inputs)*41 + 1 + 4
+	for _, n := range outScriptLens {
+		baseBytes += 8 + 1 + int64(n)
+	}
+	// Witness bytes:
 	//   2  marker + flag
 	//   inputs * 108 = (1 stackitem count + 1 siglen + 72 sig + 1 pklen + 33 pubkey)
 	//                 — DER signatures vary 71-72 bytes, 72 is conservative.

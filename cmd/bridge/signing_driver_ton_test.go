@@ -106,7 +106,8 @@ func TestSigningDriver_TON_HappyPath_AssemblesBOC(t *testing.T) {
 	sw := &Swap{
 		ID:                 "swap_ton",
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             0.1,
+		Amount:             5,
+		ReceiveAmount:      0.1,
 		DestinationNetwork: "TON_TESTNET",
 		DestinationAsset:   "TON",
 		DestinationAddress: entry.Address, // self-send for simplicity
@@ -128,7 +129,7 @@ func TestSigningDriver_TON_HappyPath_AssemblesBOC(t *testing.T) {
 		SourceAddress:      entry.Address,
 		DestinationAddress: sw.DestinationAddress,
 		Asset:              sw.DestinationAsset,
-		AmountNano:         tonAmountToNano(sw.Amount),
+		AmountNano:         tonAmountToNano(sw.ReceiveAmount), // the quote, not the deposited number
 	}
 	u, err := tonAsm.PreSignTON(context.Background(), spec)
 	if err != nil {
@@ -188,7 +189,8 @@ func TestSigningDriver_TON_MissingEdDSAPubKey_Rolls_Back(t *testing.T) {
 	sw := &Swap{
 		ID:                 "swap_ton_no_eddsa",
 		Status:             SwapStatusBridgeTransferPending,
-		Amount:             1,
+		Amount:             50,
+		ReceiveAmount:      1,
 		DestinationNetwork: "TON_TESTNET",
 		DestinationAsset:   "TON",
 		DestinationAddress: entry.Address,

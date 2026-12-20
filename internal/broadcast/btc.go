@@ -32,6 +32,7 @@
 package broadcast
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -41,6 +42,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/btcsuite/btcd/wire"
 )
 
 // =============================================================================
@@ -176,6 +179,9 @@ func (c *Client) broadcastBTC(ctx context.Context, url, rawTxHex string) (*Broad
 	switch {
 	case strings.Contains(low, "txn-already-known"),
 		strings.Contains(low, "transaction already in block chain"),
+		// Bitcoin Core 26+ wording for a confirmed transaction whose
+		// outputs are unspent (RPC_VERIFY_ALREADY_IN_UTXO_SET, -27).
+		strings.Contains(low, "already in utxo set"),
 		strings.Contains(low, "already exists"),
 		strings.Contains(low, "already in mempool"),
 		strings.Contains(low, "txn-already-in-mempool"):
@@ -249,19 +255,27 @@ func isHex(s string) bool {
 	return true
 }
 
-// txidFromRaw computes the canonical big-endian display txid from a
-// signed serialized tx. For segwit txs the *wtxid* and the txid differ;
-// this function returns sha256d(rawBytes)-reversed, which equals the
-// canonical txid only when rawBytes excludes the witness. For our path
-// the assembler's wire.MsgTx.TxHash() already returns the correct
-// (witness-excluding) value — which mempool.space echoes verbatim. We
-// keep this fallback for the rare case where the upstream response is
-// malformed; in that case the wtxid will surface, which is still a
-// stable identifier downstream consumers (block explorers, refund
-// driver) can resolve.
+// BTCTxID returns the txid of a serialized Bitcoin transaction: the hash of
+// its serialization without witness data (BIP-141). Hashing the bytes as
+// sent gives the wtxid of a SegWit transaction, which no explorer or status
+// endpoint resolves.
+func BTCTxID(rawBytes []byte) (string, error) {
+	var tx wire.MsgTx
+	if err := tx.Deserialize(bytes.NewReader(rawBytes)); err != nil {
+		return "", fmt.Errorf("broadcast: not a Bitcoin transaction: %w", err)
+	}
+	return tx.TxHash().String(), nil
+}
+
+// txidFromRaw is BTCTxID for the bytes a caller just posted. Bytes that do
+// not parse as a transaction get the hash of the bytes, so the caller still
+// has an identifier to log.
 func txidFromRaw(rawBytes []byte) (string, error) {
 	if len(rawBytes) == 0 {
 		return "", errors.New("empty raw tx")
+	}
+	if txid, err := BTCTxID(rawBytes); err == nil {
+		return txid, nil
 	}
 	first := sha256.Sum256(rawBytes)
 	second := sha256.Sum256(first[:])
@@ -292,12 +306,14 @@ type btcTxStatus struct {
 
 // ConfirmationStatus reports whether a Bitcoin tx has been mined,
 // via mempool.space's tx-status endpoint on the same base URL the
-// broadcaster posts to. The broadcast driver polls this for releases
+// broadcaster posts to. A txid the node does not know is not confirmed. The broadcast driver polls this for releases
 // parked in awaiting-confirmation and rebuilds ones that sit too long.
 // Non-BTC networks are refused — every other family treats broadcast
 // acceptance as final and never asks.
 func (c *Client) ConfirmationStatus(ctx context.Context, network, txid string) (bool, error) {
-	base := RPCURLFor(network)
+	// The node the release was posted to, including an operator override:
+	// another node may not have the transaction, or be on another chain.
+	base := c.rpcURL(network)
 	if base == "" || !strings.HasPrefix(strings.ToUpper(network), "BITCOIN_") {
 		return false, fmt.Errorf("broadcast: no BTC confirmation source for network %q", network)
 	}
@@ -320,6 +336,12 @@ func (c *Client) ConfirmationStatus(ctx context.Context, network, txid string) (
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	if err != nil {
 		return false, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		// Unknown to the node: never broadcast there, replaced, or
+		// evicted from its mempool. That is "not confirmed", not an
+		// outage, and the caller must be able to act on it.
+		return false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
 		return false, &RPCError{Code: resp.StatusCode,

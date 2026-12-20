@@ -88,8 +88,8 @@ func ResyncSwapsFromChain(
 			)
 			continue
 		}
-		chainStatus := mapChainStatusToLocal(req.Status)
-		if chainStatus == "" || chainStatus == sw.Status {
+		chainStatus := resyncStatus(sw, req.Status)
+		if chainStatus == "" {
 			continue
 		}
 		laggards++
@@ -124,6 +124,21 @@ func ResyncSwapsFromChain(
 		"errors", failed,
 	)
 	return nil
+}
+
+// resyncStatus returns the local status a chain reconcile moves sw to, or ""
+// to leave it alone. A swap with a signed Bitcoin release is settled by what
+// Bitcoin confirms: the chain may report it complete, but may not fail it or
+// send it back for another signature.
+func resyncStatus(sw *Swap, cs bchain.BridgeRequestStatus) SwapStatus {
+	chainStatus := mapChainStatusToLocal(cs)
+	if chainStatus == sw.Status {
+		return ""
+	}
+	if isBTCNetwork(sw.DestinationNetwork) && btcSigned(sw) && chainStatus != SwapStatusCompleted {
+		return ""
+	}
+	return chainStatus
 }
 
 // isTerminalStatus reports whether a local swap state is terminal and

@@ -62,6 +62,7 @@ func TestPQBTCAssembler_EndToEnd_PulsarAndMagnetar(t *testing.T) {
 
 			spec := PQBTCReleaseSpec{
 				Network:        pqbtc.NetworkMainnet,
+				Rules:          pqbtc.Rules{P2MR: true, PQLeaf: true},
 				FromAddress:    fromStr,
 				ToAddress:      recipStr,
 				ValueSat:       1_000_000,
@@ -156,6 +157,7 @@ func TestPQBTCAssembler_RejectsClassicalRecipientAndUTXO(t *testing.T) {
 	// Classical P2WPKH recipient address MUST be rejected.
 	_, _, err = assembler.PreSign(context.Background(), PQBTCReleaseSpec{
 		Network:     pqbtc.NetworkMainnet,
+		Rules:       pqbtc.Rules{P2MR: true, PQLeaf: true},
 		FromAddress: fromStr,
 		ToAddress:   "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
 		ValueSat:    50_000,
@@ -175,6 +177,7 @@ func TestPQBTCAssembler_RejectsClassicalRecipientAndUTXO(t *testing.T) {
 	p2trScript := append([]byte{0x51, 0x20}, pSeed[:]...)
 	_, _, err = assembler.PreSign(context.Background(), PQBTCReleaseSpec{
 		Network:     pqbtc.NetworkMainnet,
+		Rules:       pqbtc.Rules{P2MR: true, PQLeaf: true},
 		FromAddress: fromStr,
 		ToAddress:   fromStr,
 		ValueSat:    50_000,
@@ -189,5 +192,28 @@ func TestPQBTCAssembler_RejectsClassicalRecipientAndUTXO(t *testing.T) {
 	})
 	if !errors.Is(err, pqbtc.ErrClassicalKeyPathForbidden) {
 		t.Errorf("classical P2TR UTXO should fail with ErrClassicalKeyPathForbidden, got %v", err)
+	}
+
+	// A chain that does not enforce P2MR and PQ signature leaves, which is
+	// Bitcoin mainnet today, gets no release: the outputs would be
+	// anyone-can-spend.
+	for _, rules := range []pqbtc.Rules{{}, {P2MR: true}} {
+		_, _, err = assembler.PreSign(context.Background(), PQBTCReleaseSpec{
+			Network:     pqbtc.NetworkMainnet,
+			Rules:       rules,
+			FromAddress: fromStr,
+			ToAddress:   fromStr,
+			ValueSat:    50_000,
+			Scheme:      pulsar65.Scheme(),
+			FromPubKey:  pulsar65.PublicKey(),
+			UTXOs: []PQBTCUTXO{{
+				TxID:  "3333333333333333333333333333333333333333333333333333333333333333",
+				Vout:  0,
+				Value: 100_000,
+			}},
+		})
+		if !errors.Is(err, pqbtc.ErrNotEnforced) {
+			t.Errorf("rules %+v should fail with ErrNotEnforced, got %v", rules, err)
+		}
 	}
 }

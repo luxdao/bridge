@@ -187,6 +187,8 @@ func TestV1BridgeQuote_ValidationAndSecurity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
+	// An asset the operator lists and no price source knows.
+	cfg.Tokens = append(cfg.Tokens, Token{Network: "ETHEREUM_MAINNET", Asset: "UNOBTAINIUM"})
 	store := NewInMemoryStore()
 	api := NewAPI(cfg, "", nil, nil, nil, store)
 	public, admin := listeners(api)

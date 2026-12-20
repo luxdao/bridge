@@ -331,9 +331,9 @@ func (d *SigningDriver) preSignDOT(ctx context.Context, sw *Swap, walletID strin
 	// Convert human amount to planck using the same float→base-unit
 	// path as the EVM side. Reuse the assembler's helper for
 	// consistency; we apply it with `decimals` as the multiplier.
-	valuePlanck, err := txassembler.FloatToBaseUnits(sw.Amount, decimals)
+	valuePlanck, err := txassembler.FloatToBaseUnits(releaseAmount(sw), decimals)
 	if err != nil {
-		return nil, "", fmt.Errorf("dot_signing: convert amount %g to planck: %w", sw.Amount, err)
+		return nil, "", fmt.Errorf("dot_signing: convert amount %g to planck: %w", releaseAmount(sw), err)
 	}
 
 	// Look up the release wallet's pubkey. The pool entry persists

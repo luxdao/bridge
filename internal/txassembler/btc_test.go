@@ -116,7 +116,7 @@ func TestSelectBTCUTXOs_GreedyLargestFirst(t *testing.T) {
 		{TxID: sampleTxIDHex, Vout: 1, Value: 50_000},
 		{TxID: sampleTxIDHex, Vout: 2, Value: 30_000},
 	}
-	picked, change, fee, err := selectBTCUTXOs(utxos, 40_000, 5)
+	picked, change, fee, err := selectBTCUTXOs(nil, utxos, 40_000, 5, p2wpkhScriptLen)
 	if err != nil {
 		t.Fatalf("selectBTCUTXOs: %v", err)
 	}
@@ -137,7 +137,7 @@ func TestSelectBTCUTXOs_MultipleInputs(t *testing.T) {
 		{TxID: sampleTxIDHex, Vout: 1, Value: 5_000},
 		{TxID: sampleTxIDHex, Vout: 2, Value: 5_000},
 	}
-	picked, _, _, err := selectBTCUTXOs(utxos, 12_000, 1)
+	picked, _, _, err := selectBTCUTXOs(nil, utxos, 12_000, 1, p2wpkhScriptLen)
 	if err != nil {
 		t.Fatalf("selectBTCUTXOs: %v", err)
 	}
@@ -151,7 +151,7 @@ func TestSelectBTCUTXOs_InsufficientFunds(t *testing.T) {
 		{TxID: sampleTxIDHex, Vout: 0, Value: 1_000},
 		{TxID: sampleTxIDHex, Vout: 1, Value: 2_000},
 	}
-	_, _, _, err := selectBTCUTXOs(utxos, 100_000, 10)
+	_, _, _, err := selectBTCUTXOs(nil, utxos, 100_000, 10, p2wpkhScriptLen)
 	if !errors.Is(err, ErrBTCInsufficientFunds) {
 		t.Errorf("expected ErrBTCInsufficientFunds, got %v", err)
 	}
@@ -163,14 +163,14 @@ func TestSelectBTCUTXOs_FeeScalesWithInputs(t *testing.T) {
 		{TxID: sampleTxIDHex, Vout: 0, Value: 10_000},
 		{TxID: sampleTxIDHex, Vout: 1, Value: 10_000},
 	}
-	_, _, feeMulti, err := selectBTCUTXOs(utxos, 15_000, 5)
+	_, _, feeMulti, err := selectBTCUTXOs(nil, utxos, 15_000, 5, p2wpkhScriptLen)
 	if err != nil {
 		t.Fatalf("multi: %v", err)
 	}
 
 	// Single-input version: bigger UTXO that fits in one.
 	singleUtxos := []BTCUTXO{{TxID: sampleTxIDHex, Vout: 0, Value: 20_000}}
-	_, _, feeSingle, err := selectBTCUTXOs(singleUtxos, 15_000, 5)
+	_, _, feeSingle, err := selectBTCUTXOs(nil, singleUtxos, 15_000, 5, p2wpkhScriptLen)
 	if err != nil {
 		t.Fatalf("single: %v", err)
 	}
@@ -180,10 +180,10 @@ func TestSelectBTCUTXOs_FeeScalesWithInputs(t *testing.T) {
 }
 
 func TestSelectBTCUTXOs_RejectsBadInputs(t *testing.T) {
-	if _, _, _, err := selectBTCUTXOs(nil, 0, 5); err == nil {
+	if _, _, _, err := selectBTCUTXOs(nil, nil, 0, 5, p2wpkhScriptLen); err == nil {
 		t.Error("expected error for value=0")
 	}
-	if _, _, _, err := selectBTCUTXOs(nil, 100, 0); err == nil {
+	if _, _, _, err := selectBTCUTXOs(nil, nil, 100, 0, p2wpkhScriptLen); err == nil {
 		t.Error("expected error for feeRate=0")
 	}
 }
@@ -576,7 +576,7 @@ func TestBTCAssembler_Finalize_ProducesValidSerializedTx(t *testing.T) {
 	}}
 	asm := NewBTCAssembler(BTCMainnet, fetch, &stubFeeEstimator{rate: 5})
 
-	_, unsigned, err := asm.PreSign(context.Background(), BTCSpec{
+	sighashes, unsigned, err := asm.PreSign(context.Background(), BTCSpec{
 		FromAddress: addr,
 		FromPubKey:  sampleCompressedPubKey,
 		ToAddress:   addr,
@@ -586,17 +586,9 @@ func TestBTCAssembler_Finalize_ProducesValidSerializedTx(t *testing.T) {
 		t.Fatalf("PreSign: %v", err)
 	}
 
-	// Synthesize a signature. We don't actually need a valid ECDSA
-	// signature for the test — Finalize just packages the bytes; the
-	// chain will reject invalid sigs at broadcast time but the wire
-	// format is well-defined regardless.
-	sigs := make([]BTCECDSASig, len(unsigned.Tx.TxIn))
-	for i := range sigs {
-		sigs[i] = BTCECDSASig{
-			R: new(big.Int).SetUint64(1),
-			S: new(big.Int).SetUint64(2),
-		}
-	}
+	// sampleCompressedPubKey is the secp256k1 generator, so its private
+	// key is 1. Finalize verifies every signature, so sign for real.
+	sigs := signBTCSighashes(t, sampleKeyOne(), sighashes)
 	raw, txid, err := asm.Finalize(unsigned, sigs)
 	if err != nil {
 		t.Fatalf("Finalize: %v", err)
@@ -831,8 +823,8 @@ func TestBTCNetwork_HRP(t *testing.T) {
 
 func TestEstimatedP2WPKHVSize_Range(t *testing.T) {
 	// Single-input, single-output P2WPKH is ≈ 110 vB; 2-out ≈ 141 vB.
-	one := estimatedP2WPKHVSize(1, 1)
-	two := estimatedP2WPKHVSize(1, 2)
+	one := estimatedVSize(1, p2wpkhScriptLen)
+	two := estimatedVSize(1, p2wpkhScriptLen, p2wpkhScriptLen)
 	if one < 100 || one > 130 {
 		t.Errorf("1-in/1-out vsize estimate = %d, want ~110", one)
 	}

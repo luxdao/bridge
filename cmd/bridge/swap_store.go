@@ -224,6 +224,22 @@ type Swap struct {
 	// the swap moves to SwapStatusFailed. Cleared on terminal success.
 	BroadcastRebuilds int `json:"broadcast_rebuilds,omitempty"`
 
+	// ReleaseInputs are the outpoints the latest signed BTC release
+	// spends. While the swap is in flight no other release selects them.
+	// Every rebuild spends them again, from the same ReleaseWalletID, so
+	// all of a swap's releases conflict and at most one confirms
+	// (BIP-125); a rebuild on fresh inputs would be a second payment. A
+	// swap with a signed release and no recorded inputs is never re-signed.
+	ReleaseInputs []ReleaseInput `json:"release_inputs,omitempty"`
+
+	// DestTxHashes lists the txid of every BTC release stored for this
+	// swap, oldest first, recorded before the bytes are first posted. A
+	// node can accept a transaction and the answer be lost, so each of
+	// them may be on the network whatever the broadcast returned: the
+	// confirmation watcher checks them all, and while the list is
+	// non-empty the swap is never failed or refunded.
+	DestTxHashes []string `json:"dest_tx_hashes,omitempty"`
+
 	// RefundTxHash is the source-chain transaction hash of the refund
 	// sweep (from MPC deposit address back to Sender) once the refund
 	// driver successfully broadcasts. Populated together with
@@ -232,6 +248,13 @@ type Swap struct {
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ReleaseInput is one outpoint a BTC release spends.
+type ReleaseInput struct {
+	TxID     string `json:"txid"`
+	Vout     uint32 `json:"vout"`
+	ValueSat int64  `json:"value_sat"`
 }
 
 // SwapFilter narrows List queries. Empty fields mean "any".

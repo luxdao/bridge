@@ -132,6 +132,11 @@ func New(provider Provider) *Assembler {
 // SetNetwork registers a per-chain config. Convenience wrapper.
 func (a *Assembler) SetNetwork(network string, cfg PerNetwork) { a.Networks[network] = cfg }
 
+// ErrUnknownAsset means the token registry has no record of the destination
+// asset on the destination network, so there is nothing to pay. It is never
+// paid as the network's native coin.
+var ErrUnknownAsset = errors.New("txassembler: asset is not registered on this network")
+
 // erc20TransferSelector is the first 4 bytes of
 // keccak256("transfer(address,uint256)") — the canonical ERC-20
 // selector for sending tokens. Constant per the Solidity ABI.
@@ -224,18 +229,24 @@ func (a *Assembler) PreSign(ctx context.Context, in SwapIntent) (*Unsigned, erro
 		//   1. ERC-20 transfer:   token.Contract != ""  → tx targets the
 		//                         token contract with transfer() calldata
 		//                         and tx value = 0.
-		//   2. Bridge release:    cfg.BridgeContract != "" (and asset is
-		//                         native or unresolved) → tx targets the
-		//                         per-network bridge contract with
-		//                         release() calldata and tx value = 0.
-		//   3. Pure transfer:     fallback. tx targets the recipient
-		//                         directly with the native amount as
-		//                         tx value and empty calldata.
+		//   2. Bridge release:    cfg.BridgeContract != "" and the asset
+		//                         is native → tx targets the per-network
+		//                         bridge contract with release() calldata
+		//                         and tx value = 0.
+		//   3. Pure transfer:     the asset is native and there is no
+		//                         bridge contract. tx targets the
+		//                         recipient directly with the native
+		//                         amount as tx value and empty calldata.
+		//
+		// An asset the registry cannot name is none of the three. Paying
+		// it as the native coin sent 5000 ETH for 5000 "LUX on Ethereum".
 		var tokenInfo *tokens.Info
-		if a.Tokens != nil && in.DestinationAsset != "" {
-			if info, ok := a.Tokens.Lookup(in.DestinationNetwork, in.DestinationAsset); ok {
-				tokenInfo = info
+		if a.Tokens != nil {
+			info, ok := a.Tokens.Lookup(in.DestinationNetwork, in.DestinationAsset)
+			if !ok {
+				return nil, fmt.Errorf("%w: %q on %s", ErrUnknownAsset, in.DestinationAsset, in.DestinationNetwork)
 			}
+			tokenInfo = info
 		}
 
 		decimals := cfg.NativeDecimals

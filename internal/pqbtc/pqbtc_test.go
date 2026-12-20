@@ -64,12 +64,12 @@ func TestAddressBech32m_EncodeDecodeRoundTrip(t *testing.T) {
 		wantPrefix string
 		signer     Signer
 	}{
-		{"mainnet_pulsar65", NetworkMainnet, "bc1r", pulsar65},
-		{"testnet_pulsar65", NetworkTestnet, "tb1r", pulsar65},
-		{"regtest_pulsar65", NetworkRegtest, "bcrt1r", pulsar65},
-		{"mainnet_magnetar192s", NetworkMainnet, "bc1r", magnetar192s},
-		{"testnet_magnetar192s", NetworkTestnet, "tb1r", magnetar192s},
-		{"regtest_magnetar192s", NetworkRegtest, "bcrt1r", magnetar192s},
+		{"mainnet_pulsar65", NetworkMainnet, "bc1z", pulsar65},
+		{"testnet_pulsar65", NetworkTestnet, "tb1z", pulsar65},
+		{"regtest_pulsar65", NetworkRegtest, "bcrt1z", pulsar65},
+		{"mainnet_magnetar192s", NetworkMainnet, "bc1z", magnetar192s},
+		{"testnet_magnetar192s", NetworkTestnet, "tb1z", magnetar192s},
+		{"regtest_magnetar192s", NetworkRegtest, "bcrt1z", magnetar192s},
 	}
 
 	for _, tc := range cases {
@@ -92,8 +92,8 @@ func TestAddressBech32m_EncodeDecodeRoundTrip(t *testing.T) {
 			if decoded.Network != tc.net {
 				t.Errorf("network = %q, want %q", decoded.Network, tc.net)
 			}
-			if decoded.Version != P2QRHWitnessVersion {
-				t.Errorf("version = %d, want %d", decoded.Version, P2QRHWitnessVersion)
+			if decoded.Version != P2MRWitnessVersion {
+				t.Errorf("version = %d, want %d", decoded.Version, P2MRWitnessVersion)
 			}
 			if decoded.Program != addr.Program {
 				t.Errorf("program mismatch after round-trip")
@@ -112,18 +112,18 @@ func TestAddressBech32m_EncodeDecodeRoundTrip(t *testing.T) {
 }
 
 func TestAddressDecode_RejectsBech32v0AndClassicalAddresses(t *testing.T) {
-	// Construct a witness v3 address erroneously checksummed with Bech32 (v0) instead of Bech32m.
+	// Construct a witness v2 address erroneously checksummed with Bech32 (v0) instead of Bech32m.
 	prog := deterministicSeed32(0xAA)
 	conv, err := bech32.ConvertBits(prog[:], 8, 5, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v3Bech32Bad, err := bech32.Encode("bc", append([]byte{3}, conv...))
+	v2Bech32Bad, err := bech32.Encode("bc", append([]byte{2}, conv...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecodeAddress(v3Bech32Bad); !errors.Is(err, ErrInvalidBech32Encoding) {
-		t.Errorf("witness v3 with Bech32 (non-m) checksum should fail with ErrInvalidBech32Encoding, got %v", err)
+	if _, err := DecodeAddress(v2Bech32Bad); !errors.Is(err, ErrInvalidBech32Encoding) {
+		t.Errorf("witness v2 with Bech32 (non-m) checksum should fail with ErrInvalidBech32Encoding, got %v", err)
 	}
 
 	// Taproot v1 address (bc1p...) MUST be rejected for classical secp256k1 key-path spend.
@@ -159,32 +159,32 @@ func TestAddressDecode_RejectsBech32v0AndClassicalAddresses(t *testing.T) {
 		}
 	}
 
-	// Wrong program length (20 bytes instead of 32) on witness v3.
-	shortProgAddr, err := bech32.EncodeM("bc", append([]byte{3}, p2wpkhConv...))
+	// Wrong program length (20 bytes instead of 32) on witness v2.
+	shortProgAddr, err := bech32.EncodeM("bc", append([]byte{2}, p2wpkhConv...))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := DecodeAddress(shortProgAddr); !errors.Is(err, ErrInvalidProgramLength) {
-		t.Errorf("20-byte witness v3 program should fail with ErrInvalidProgramLength, got %v", err)
+		t.Errorf("20-byte witness v2 program should fail with ErrInvalidProgramLength, got %v", err)
 	}
 }
 
 // =============================================================================
-// 2. P2QRH ScriptPubKey Build / Parse & Classical Script Rejection
+// 2. P2MR ScriptPubKey Build / Parse & Classical Script Rejection
 // =============================================================================
 
-func TestP2QRHScriptPubKey_BuildParseAndRejectClassical(t *testing.T) {
+func TestP2MRScriptPubKey_BuildParseAndRejectClassical(t *testing.T) {
 	prog := deterministicSeed32(0x55)
-	script := BuildP2QRHScriptPubKey(prog)
-	if len(script) != P2QRHScriptPubKeySize {
-		t.Fatalf("script len = %d, want %d", len(script), P2QRHScriptPubKeySize)
+	script := BuildP2MRScriptPubKey(prog)
+	if len(script) != P2MRScriptPubKeySize {
+		t.Fatalf("script len = %d, want %d", len(script), P2MRScriptPubKeySize)
 	}
-	if script[0] != 0x53 || script[1] != 0x20 {
-		t.Fatalf("script prefix = %x, want 5320 (OP_3 OP_DATA_32)", script[:2])
+	if script[0] != 0x52 || script[1] != 0x20 {
+		t.Fatalf("script prefix = %x, want 5220 (OP_2 OP_DATA_32)", script[:2])
 	}
-	parsed, err := ParseP2QRHScriptPubKey(script)
+	parsed, err := ParseP2MRScriptPubKey(script)
 	if err != nil {
-		t.Fatalf("ParseP2QRHScriptPubKey: %v", err)
+		t.Fatalf("ParseP2MRScriptPubKey: %v", err)
 	}
 	if parsed != prog {
 		t.Errorf("parsed program mismatch")
@@ -192,31 +192,31 @@ func TestP2QRHScriptPubKey_BuildParseAndRejectClassical(t *testing.T) {
 
 	// Classical P2TR (OP_1 OP_DATA_32 <32B>) -> ErrClassicalKeyPathForbidden.
 	p2tr := append([]byte{0x51, 0x20}, prog[:]...)
-	if _, err := ParseP2QRHScriptPubKey(p2tr); !errors.Is(err, ErrClassicalKeyPathForbidden) {
+	if _, err := ParseP2MRScriptPubKey(p2tr); !errors.Is(err, ErrClassicalKeyPathForbidden) {
 		t.Errorf("P2TR should return ErrClassicalKeyPathForbidden, got %v", err)
 	}
 
 	// Classical P2WPKH (OP_0 OP_DATA_20 <20B>) -> ErrClassicalScriptRejected.
 	p2wpkh := append([]byte{0x00, 0x14}, prog[:20]...)
-	if _, err := ParseP2QRHScriptPubKey(p2wpkh); !errors.Is(err, ErrClassicalScriptRejected) {
+	if _, err := ParseP2MRScriptPubKey(p2wpkh); !errors.Is(err, ErrClassicalScriptRejected) {
 		t.Errorf("P2WPKH should return ErrClassicalScriptRejected, got %v", err)
 	}
 
 	// Classical P2WSH (OP_0 OP_DATA_32 <32B>) -> ErrClassicalScriptRejected.
 	p2wsh := append([]byte{0x00, 0x20}, prog[:]...)
-	if _, err := ParseP2QRHScriptPubKey(p2wsh); !errors.Is(err, ErrClassicalScriptRejected) {
+	if _, err := ParseP2MRScriptPubKey(p2wsh); !errors.Is(err, ErrClassicalScriptRejected) {
 		t.Errorf("P2WSH should return ErrClassicalScriptRejected, got %v", err)
 	}
 
 	// Classical P2PKH -> ErrClassicalScriptRejected.
 	p2pkh := append(append([]byte{0x76, 0xa9, 0x14}, prog[:20]...), 0x88, 0xac)
-	if _, err := ParseP2QRHScriptPubKey(p2pkh); !errors.Is(err, ErrClassicalScriptRejected) {
+	if _, err := ParseP2MRScriptPubKey(p2pkh); !errors.Is(err, ErrClassicalScriptRejected) {
 		t.Errorf("P2PKH should return ErrClassicalScriptRejected, got %v", err)
 	}
 
 	// Classical P2SH -> ErrClassicalScriptRejected.
 	p2sh := append(append([]byte{0xa9, 0x14}, prog[:20]...), 0x87)
-	if _, err := ParseP2QRHScriptPubKey(p2sh); !errors.Is(err, ErrClassicalScriptRejected) {
+	if _, err := ParseP2MRScriptPubKey(p2sh); !errors.Is(err, ErrClassicalScriptRejected) {
 		t.Errorf("P2SH should return ErrClassicalScriptRejected, got %v", err)
 	}
 }
@@ -225,23 +225,23 @@ func TestP2QRHScriptPubKey_BuildParseAndRejectClassical(t *testing.T) {
 // 3. PQ Sighash Determinism & Sensitivity
 // =============================================================================
 
-func TestCalcPQSigHash_DeterministicAndSensitive(t *testing.T) {
+func TestSigHash_DeterministicAndSensitive(t *testing.T) {
 	progA := deterministicSeed32(0x10)
 	progB := deterministicSeed32(0x20)
-	scriptA := BuildP2QRHScriptPubKey(progA)
-	scriptB := BuildP2QRHScriptPubKey(progB)
+	scriptA := BuildP2MRScriptPubKey(progA)
+	scriptB := BuildP2MRScriptPubKey(progB)
 	leafHash := deterministicSeed32(0x30)
 	txHash := "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
 
 	tx1, po1 := sampleTx(txHash, 0, scriptA, 100_000, scriptB, 90_000)
-	sh1, err := CalcPQSigHash(tx1, 0, po1, leafHash, SigHashDefault)
+	sh1, err := SigHash(tx1, 0, po1, leafHash, SigHashDefault, nil)
 	if err != nil {
-		t.Fatalf("CalcPQSigHash: %v", err)
+		t.Fatalf("SigHash: %v", err)
 	}
 	// Identical call MUST be bit-for-bit identical.
-	sh1Again, err := CalcPQSigHash(tx1, 0, po1, leafHash, SigHashDefault)
+	sh1Again, err := SigHash(tx1, 0, po1, leafHash, SigHashDefault, nil)
 	if err != nil {
-		t.Fatalf("CalcPQSigHash repeat: %v", err)
+		t.Fatalf("SigHash repeat: %v", err)
 	}
 	if sh1 != sh1Again {
 		t.Fatal("sighash is not deterministic")
@@ -254,35 +254,35 @@ func TestCalcPQSigHash_DeterministicAndSensitive(t *testing.T) {
 	}{
 		{"output_amount", func() ([32]byte, error) {
 			tx, po := sampleTx(txHash, 0, scriptA, 100_000, scriptB, 90_001)
-			return CalcPQSigHash(tx, 0, po, leafHash, SigHashDefault)
+			return SigHash(tx, 0, po, leafHash, SigHashDefault, nil)
 		}},
 		{"input_amount", func() ([32]byte, error) {
 			tx, po := sampleTx(txHash, 0, scriptA, 100_001, scriptB, 90_000)
-			return CalcPQSigHash(tx, 0, po, leafHash, SigHashDefault)
+			return SigHash(tx, 0, po, leafHash, SigHashDefault, nil)
 		}},
 		{"output_script", func() ([32]byte, error) {
 			tx, po := sampleTx(txHash, 0, scriptA, 100_000, scriptA, 90_000)
-			return CalcPQSigHash(tx, 0, po, leafHash, SigHashDefault)
+			return SigHash(tx, 0, po, leafHash, SigHashDefault, nil)
 		}},
 		{"sequence", func() ([32]byte, error) {
 			tx, po := sampleTx(txHash, 0, scriptA, 100_000, scriptB, 90_000)
 			tx.TxIn[0].Sequence = 0xffffffff
-			return CalcPQSigHash(tx, 0, po, leafHash, SigHashDefault)
+			return SigHash(tx, 0, po, leafHash, SigHashDefault, nil)
 		}},
 		{"locktime", func() ([32]byte, error) {
 			tx, po := sampleTx(txHash, 0, scriptA, 100_000, scriptB, 90_000)
 			tx.LockTime = 850_000
-			return CalcPQSigHash(tx, 0, po, leafHash, SigHashDefault)
+			return SigHash(tx, 0, po, leafHash, SigHashDefault, nil)
 		}},
 		{"leaf_hash", func() ([32]byte, error) {
 			otherLeaf := leafHash
 			otherLeaf[0] ^= 0xff
 			tx, po := sampleTx(txHash, 0, scriptA, 100_000, scriptB, 90_000)
-			return CalcPQSigHash(tx, 0, po, otherLeaf, SigHashDefault)
+			return SigHash(tx, 0, po, otherLeaf, SigHashDefault, nil)
 		}},
 		{"sighash_type", func() ([32]byte, error) {
 			tx, po := sampleTx(txHash, 0, scriptA, 100_000, scriptB, 90_000)
-			return CalcPQSigHash(tx, 0, po, leafHash, SigHashAll)
+			return SigHash(tx, 0, po, leafHash, SigHashAll, nil)
 		}},
 	}
 	for _, m := range mutations {
@@ -297,10 +297,29 @@ func TestCalcPQSigHash_DeterministicAndSensitive(t *testing.T) {
 		})
 	}
 
-	// Malleable sighash flags MUST be rejected.
-	for _, bad := range []SigHashType{0x02, 0x03, 0x81, 0x82, 0x83} {
-		if _, err := CalcPQSigHash(tx1, 0, po1, leafHash, bad); !errors.Is(err, ErrInvalidSighashType) {
+	// Hash types BIP-341 does not define are rejected.
+	for _, bad := range []SigHashType{0x04, 0x80, 0x84, 0xff} {
+		if _, err := SigHash(tx1, 0, po1, leafHash, bad, nil); !errors.Is(err, ErrInvalidSighashType) {
 			t.Errorf("sighash type 0x%02x should fail with ErrInvalidSighashType, got %v", byte(bad), err)
+		}
+	}
+	// The malleable modes are defined, so they hash, but custody refuses to
+	// sign with them.
+	signer, err := PulsarSignerFromSeed(SchemePulsarMLDSA65, deterministicSeed32(0x3A))
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, err := AddressFromPubKey(NetworkMainnet, signer.Scheme(), signer.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []SigHashType{0x02, 0x03, 0x81, 0x82, 0x83} {
+		if err := bad.ValidateStrictPQ(); !errors.Is(err, ErrInvalidSighashType) {
+			t.Errorf("sighash type 0x%02x should fail ValidateStrictPQ, got %v", byte(bad), err)
+		}
+		tx, po := sampleTx(txHash, 0, from.ScriptPubKey(), 100_000, scriptB, 90_000)
+		if err := SignInput(tx, 0, po, NetworkMainnet, signer, nil, bad); !errors.Is(err, ErrInvalidSighashType) {
+			t.Errorf("SignInput with 0x%02x should fail with ErrInvalidSighashType, got %v", byte(bad), err)
 		}
 	}
 }
@@ -399,7 +418,7 @@ func TestTxSignVerify_PulsarAndMagnetar_WireRoundTrip(t *testing.T) {
 }
 
 // =============================================================================
-// 5. Multi-Leaf P2QRH Merkle Tree (Pulsar Primary + Magnetar Cold Recovery)
+// 5. Multi-Leaf P2MR Merkle Tree (Pulsar Primary + Magnetar Cold Recovery)
 // =============================================================================
 
 func TestMultiLeafMerkleTree_PulsarPrimaryAndMagnetarRecovery(t *testing.T) {
@@ -432,8 +451,8 @@ func TestMultiLeafMerkleTree_PulsarPrimaryAndMagnetarRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(enc, "bc1r") {
-		t.Fatalf("vault address %q must start with bc1r", enc)
+	if !strings.HasPrefix(enc, "bc1z") {
+		t.Fatalf("vault address %q must start with bc1z", enc)
 	}
 
 	cb0, err := tree.ControlBlock(0)
@@ -444,10 +463,14 @@ func TestMultiLeafMerkleTree_PulsarPrimaryAndMagnetarRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Control block for 2-leaf tree is strictly 1 + 32 = 33 bytes (1B leaf version + 32B sibling;
-	// ZERO classical secp256k1 internal pubkey!).
+	// A 2-leaf control block is 1 + 32 = 33 bytes: the control byte and one
+	// sibling hash. There is no internal key. The control byte is the leaf
+	// version with its low bit set.
 	if len(cb0) != 33 || len(cb1) != 33 {
 		t.Fatalf("control block lengths = (%d, %d), want (33, 33)", len(cb0), len(cb1))
+	}
+	if cb0[0] != PQLeafVersion|1 || cb1[0] != PQLeafVersion|1 {
+		t.Fatalf("control bytes = (%#x, %#x), want %#x", cb0[0], cb1[0], PQLeafVersion|1)
 	}
 
 	prevTxID := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -472,7 +495,7 @@ func TestMultiLeafMerkleTree_PulsarPrimaryAndMagnetarRecovery(t *testing.T) {
 
 	// Swapped control block MUST fail Merkle proof verification.
 	badCB := tx0.Copy()
-	badCB.TxIn[0].Witness[3] = cb1
+	badCB.TxIn[0].Witness[2] = cb1
 	if err := VerifyStrictPQTx(badCB, po0, NetworkMainnet); !errors.Is(err, ErrMerkleProofMismatch) {
 		t.Errorf("wrong Merkle control block should fail with ErrMerkleProofMismatch, got %v", err)
 	}
@@ -484,21 +507,22 @@ func TestMultiLeafMerkleTree_PulsarPrimaryAndMagnetarRecovery(t *testing.T) {
 
 func TestStrictPQ_RejectsClassicalKeyPathSpendsAndXWing(t *testing.T) {
 	prog := deterministicSeed32(0x99)
-	p2qrhScript := BuildP2QRHScriptPubKey(prog)
+	p2mrScript := BuildP2MRScriptPubKey(prog)
 	prevTxID := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
-	// 1. Classical 64-byte Schnorr Taproot key-path spend witness on P2QRH UTXO -> rejected!
-	txKeyPath, po := sampleTx(prevTxID, 0, p2qrhScript, 100_000, p2qrhScript, 95_000)
+	// 1. Classical 64-byte Schnorr Taproot key-path spend witness on a P2MR UTXO -> rejected!
+	txKeyPath, po := sampleTx(prevTxID, 0, p2mrScript, 100_000, p2mrScript, 95_000)
 	txKeyPath.TxIn[0].Witness = wire.TxWitness{make([]byte, 64)}
-	if err := VerifyInputWitness(txKeyPath, 0, po, NetworkMainnet); !errors.Is(err, ErrClassicalKeyPathForbidden) {
+	if _, err := VerifyInput(txKeyPath, 0, po, NetworkMainnet); !errors.Is(err, ErrClassicalKeyPathForbidden) {
 		t.Errorf("64B Schnorr key-path witness should fail with ErrClassicalKeyPathForbidden, got %v", err)
 	}
 
-	// 2. Classical 2-item P2WPKH witness (DER sig + 33B secp256k1 pubkey) -> rejected!
-	txP2WPKH, _ := sampleTx(prevTxID, 0, p2qrhScript, 100_000, p2qrhScript, 95_000)
+	// 2. A P2WPKH-shaped witness (DER sig + 33B secp256k1 pubkey) reads as a
+	// script and a control block whose control byte is malformed.
+	txP2WPKH, _ := sampleTx(prevTxID, 0, p2mrScript, 100_000, p2mrScript, 95_000)
 	txP2WPKH.TxIn[0].Witness = wire.TxWitness{make([]byte, 71), make([]byte, 33)}
-	if err := VerifyInputWitness(txP2WPKH, 0, po, NetworkMainnet); !errors.Is(err, ErrClassicalScriptRejected) {
-		t.Errorf("2-item secp256k1 witness should fail with ErrClassicalScriptRejected, got %v", err)
+	if _, err := VerifyInput(txP2WPKH, 0, po, NetworkMainnet); !errors.Is(err, ErrInvalidControlBlock) {
+		t.Errorf("2-item secp256k1 witness should fail with ErrInvalidControlBlock, got %v", err)
 	}
 
 	// 3. Classical P2TR output in strict-PQ tx -> rejected!
@@ -550,7 +574,8 @@ func TestBridgeValidator_DepositMintBurnAndExternalL1Ingress(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	validator, err := NewBridgeValidator(NetworkMainnet, pulsar65.Scheme(), pulsar65.PublicKey(), 500_000_000)
+	enforced := Rules{P2MR: true, PQLeaf: true}
+	validator, err := NewBridgeValidator(NetworkMainnet, enforced, pulsar65.Scheme(), pulsar65.PublicKey(), 500_000_000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,6 +616,36 @@ func TestBridgeValidator_DepositMintBurnAndExternalL1Ingress(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("ValidateDeposit(%s): %v", asset, err)
 		}
+	}
+
+	// Where consensus does not enforce P2MR and PQ leaves, which is Bitcoin
+	// mainnet today, the same deposit is refused: the output would be
+	// anyone-can-spend.
+	for _, rules := range []Rules{{}, {P2MR: true}} {
+		unenforced, err := NewBridgeValidator(NetworkMainnet, rules, pulsar65.Scheme(), pulsar65.PublicKey(), 500_000_000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := unenforced.ValidateDeposit(DepositValidationRequest{
+			Asset:          "LBTC",
+			DepositAddress: custodyBech32m,
+			AmountSat:      100_000_000,
+			ProtocolName:   "pulsar-m-65",
+			Tx:             depTx,
+			PrevOuts:       depPO,
+		}); !errors.Is(err, ErrNotEnforced) {
+			t.Errorf("deposit under rules %+v should fail with ErrNotEnforced, got %v", rules, err)
+		}
+	}
+
+	// A deposit to a P2MR address the committee does not control is refused.
+	if err := validator.ValidateDeposit(DepositValidationRequest{
+		Asset:          "LBTC",
+		DepositAddress: userBech32m,
+		AmountSat:      100_000_000,
+		ProtocolName:   "pulsar-m-65",
+	}); !errors.Is(err, ErrStrictPQPolicyViolation) {
+		t.Errorf("deposit to a non-custody address should fail with ErrStrictPQPolicyViolation, got %v", err)
 	}
 
 	// Native deposit path MUST reject classical external Bitcoin L1 P2WPKH addresses.
@@ -640,8 +695,29 @@ func TestBridgeValidator_DepositMintBurnAndExternalL1Ingress(t *testing.T) {
 		t.Fatal(err)
 	}
 	hvAtt.Signature = hvSig87
+	// A valid signature under a scheme with no pinned key is refused: naming
+	// another scheme must never substitute another key.
+	if err := validator.ValidateMintAttestation(hvAtt); !errors.Is(err, ErrStrictPQPolicyViolation) {
+		t.Fatalf("above-cap mint under an unpinned scheme should fail with ErrStrictPQPolicyViolation, got %v", err)
+	}
+	if err := validator.Pin(pulsar87.Scheme(), pulsar87.PublicKey()); err != nil {
+		t.Fatal(err)
+	}
 	if err := validator.ValidateMintAttestation(hvAtt); err != nil {
-		t.Fatalf("above-cap mint with Pulsar-87 should pass, got %v", err)
+		t.Fatalf("above-cap mint with the pinned Pulsar-87 key should pass, got %v", err)
+	}
+	// A different key under the pinned scheme is refused.
+	forged := hvAtt
+	forged.CustodyPubKey = userSigner.PublicKey()
+	forged.Scheme = userSigner.Scheme()
+	forged.AmountSat = 100_000_000
+	forgedSig, err := userSigner.Sign(forged.Digest(), NetworkMainnet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged.Signature = forgedSig
+	if err := validator.ValidateMintAttestation(forged); !errors.Is(err, ErrStrictPQPolicyViolation) {
+		t.Fatalf("mint signed by a non-committee key should fail with ErrStrictPQPolicyViolation, got %v", err)
 	}
 
 	// Explicit opt-in external Bitcoin L1 legacy ingress adapter:
@@ -672,7 +748,7 @@ func TestBridgeValidator_DepositMintBurnAndExternalL1Ingress(t *testing.T) {
 		t.Fatalf("external L1 ingress with explicit opt-in and Pulsar-65 attestation should pass, got %v", err)
 	}
 
-	// Valid burn release back to user's BIP-360 P2QRH address.
+	// Valid burn release back to the user's P2MR address.
 	relTx, relPO := sampleTx(depTx.TxHash().String(), 0, custodyAddr.ScriptPubKey(), 100_000_000, userAddr.ScriptPubKey(), 99_000_000)
 	if err := SignInput(relTx, 0, relPO, NetworkMainnet, pulsar65, nil, SigHashAll); err != nil {
 		t.Fatal(err)
